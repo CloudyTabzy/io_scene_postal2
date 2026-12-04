@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Build output (blender --command extension build)
+*.zip
+
+# Editors / environments
+.vscode/
+.idea/
+venv/
+.venv/
+
+# Blender backups
+*.blend1
+*.blend2

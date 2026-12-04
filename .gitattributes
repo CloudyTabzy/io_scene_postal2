@@ -1,0 +1,5 @@
+# Keep LF everywhere (Blender/Python sources); don't let core.autocrlf rewrite files.
+* text=auto eol=lf
+*.zip binary
+*.blend binary
+*.ase text eol=lf
