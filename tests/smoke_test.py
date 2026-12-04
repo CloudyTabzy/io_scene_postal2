@@ -58,6 +58,8 @@ def check_registration(addon):
         assert hasattr(bpy.ops.postal2, 'utx_import'), 'texture import operator missing'
         assert hasattr(bpy.types, 'POSTAL2_FH_utx'), 'UTX file handler missing'
         assert hasattr(bpy.ops.postal2, 'dds_export'), 'DDS export operator missing'
+        assert hasattr(bpy.ops.postal2, 'ukx_import'), 'skeletal import operator missing'
+        assert hasattr(bpy.types, 'POSTAL2_FH_ukx'), 'UKX file handler missing'
         prefs_cls = sys.modules[f'{PACKAGE}.settings'].POSTAL2_AP_preferences
         assert prefs_cls.is_registered, 'add-on preferences missing'
         addon.unregister()
@@ -133,6 +135,16 @@ def check_draw(addon):
         for fmt in ('AUTO', 'DXT5'):
             dds_ops.POSTAL2_OT_dds_export.draw(FakeOperatorSelf(SimpleNamespace(source=source, dxt_format=fmt)), context)
     print('[PASS] draw: UTX import and DDS export operators')
+
+    ukx_ops = sys.modules[f'{PACKAGE}.formats.ukx.operators']
+    for head in ('', 'Pkg.Head'):
+        for transform_source in ('SCENE', 'CUSTOM'):
+            options = SimpleNamespace(head_mesh=head, import_animations=bool(head), import_textures=not head,
+                                      transform_source=transform_source, scale=1.0, forward_axis='X', up_axis='Z')
+            ukx_ops.POSTAL2_OT_ukx_import.draw(FakeOperatorSelf(options), context)
+    ukx_menus = sys.modules[f'{PACKAGE}.formats.ukx.menus']
+    ukx_menus._menu_func_import(FakeOperatorSelf(), context)
+    print('[PASS] draw: UKX import operator and menu')
 
     for name in ('formats.utx.menus', 'formats.dds.menus'):
         menus = sys.modules[f'{PACKAGE}.{name}']

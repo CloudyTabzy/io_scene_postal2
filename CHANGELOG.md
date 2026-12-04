@@ -2,6 +2,22 @@
 
 All notable changes to this extension. Versions follow [Semantic Versioning](https://semver.org/); the format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.8.0] - 2026-12-05
+
+### Added
+- **Skeletal mesh import** (`File > Import > POSTAL 2 Skeletal Meshes (.ukx)`, or drag and drop): characters, animals and other skeletal meshes from animation packages.
+  - Each mesh becomes an armature with a skinned mesh (vertex groups, Armature modifier, UVs, smooth shading), with textured materials like static meshes.
+  - **Facing** option: *Front View (-Y)* (default) turns characters to face Blender's front, so the Front view shows their face; *As in Game (+X)* keeps the game's orientation, lined up with imported static meshes.
+  - **Head** option: attaches a head mesh to the head bone the way the game attaches character heads, so it follows the animations. **Skins** and **Head Skins** replace the meshes' materials, as the game does per character.
+  - **Animations** become actions (`Mesh.Sequence`, kept with a fake user), from the mesh's animation set, a chosen one, or a matching set in the same package; *Sequences* filters them. The stored keys are imported as they are, with linear interpolation.
+  - Meshes saved with only their game-ready render data are rebuilt from it.
+  - Damaged rotation keys found in a few game sequences are repaired, with a warning; sets that list a bone twice use its first track.
+  - *Game Origin*, *Collections*, *Arrange in Row*, material naming and reuse, and the scene transform settings work as for static meshes.
+
+### Fixed
+- Two game materials with the same name from different packages no longer share one Blender material on import; the second one gets its own.
+- *Material Names: Full Path* now includes the package name for materials stored inside the mesh's own package.
+
 ## [0.7.0] - 2026-12-04
 
 ### Added

@@ -1,14 +1,15 @@
 """One subpackage per file format. Register new formats in FORMATS.
 
 ue2/ holds the plain-data package readers shared by the importers; it registers nothing.
-utx/ also builds the node materials the .usx importer uses; dds/ exports textures.
+utx/ also builds the node materials the .usx and .ukx importers use; dds/ exports textures.
 """
 
-from . import ase, dds, usx, utx
+from . import ase, dds, ukx, usx, utx
 
 FORMATS = (
     ase,
     usx,
+    ukx,
     utx,
     dds,
 )

@@ -16,7 +16,7 @@ from mathutils import Matrix, Vector
 from ..ase.model import COLLISION_PREFIX
 from ..ase.smoothing import STORED_MASKS_ATTRIBUTE
 from ..ue2.library import PackageLibrary, game_folders
-from ..ue2.material import read_material
+from ..ue2.material import read_material, read_material_path
 from ..ue2.package import Export, Package, PackageError, load_package
 from ..ue2.staticmesh import STATIC_MESH_CLASS, MaterialSlot, StaticMesh, read_collision_polygons, read_static_mesh
 from ..utx.materials import build_material
@@ -240,7 +240,7 @@ def _preview_color(name: str) -> tuple:
 UV_MAP_NAMES = [uv_map_name(channel) for channel in range(8)]
 
 
-class _TextureContext:
+class TextureContext:
     """Shared across one import: the package library, decoded images, and what was missing."""
 
     def __init__(self, folders, options):
@@ -254,20 +254,53 @@ class _TextureContext:
         self.library._cache.setdefault(pkg.path.stem.lower(), pkg)
 
 
-def _get_material(slot: MaterialSlot, options: UsxImportOptions, cache: dict, pkg=None, textures=None) -> Material:
+def _full_path(slot: MaterialSlot, pkg=None, textures=None) -> str | None:
+    """'Package.Group.Name' of the slot's material. Slots keep exports of the mesh's own package
+    without the package name, and a typed path may differ in case from the package's own names."""
     if slot.path is None:
+        return None
+    if slot.ref > 0 and pkg is not None:
+        return f'{pkg.path.stem}.{slot.path}'
+    if not slot.ref and textures is not None:
+        found = textures.library.resolve_path(slot.path)
+        if found is not None:
+            return found[2]
+    return slot.path
+
+
+def _reusable_material(path: str | None, name: str) -> Material | None:
+    """An existing material for this game material: one imported from it (whatever its name), else a
+    material of the same name that was not imported from another game material."""
+    if path is not None:
+        for material in bpy.data.materials:
+            if material.get('postal2_path') == path:
+                return material
+    material = bpy.data.materials.get(name)
+    if material is not None and material.get('postal2_path') not in (None, '', path):
+        return None     # same object name, different game material (e.g. two packages' 'Skin')
+    return material
+
+
+def get_material(slot: MaterialSlot, options, cache: dict, pkg=None, textures=None) -> Material:
+    """The Blender material for a material slot, built from the game's material graph when textures
+    are on. `slot.ref` is an object reference in `pkg`; without one, `slot.path` is resolved as a full
+    'Package.Group.Name' path. `options` needs material_naming, reuse_materials, preview_colors and
+    pack_images."""
+    path = _full_path(slot, pkg, textures)
+    if path is None:
         name = EMPTY_MATERIAL_NAME
     else:
-        name = slot.name if options.material_naming == 'NAME' else slot.path
-    material = cache.get(name)
+        name = path.rpartition('.')[2] if options.material_naming == 'NAME' else path
+    key = path or EMPTY_MATERIAL_NAME
+    material = cache.get(key)
     if material is not None:
         return material
-    material = bpy.data.materials.get(name) if options.reuse_materials else None
+    material = _reusable_material(path, name) if options.reuse_materials else None
     created = material is None
     if created:
         material = bpy.data.materials.new(name)
-        material['postal2_path'] = slot.path or ''
-        if options.preview_colors and slot.path is not None:
+        material['postal2_path'] = path or ''
+        if options.preview_colors and path is not None:
             color = _preview_color(name)
             material.diffuse_color = color
             if material.node_tree is not None:
@@ -276,16 +309,18 @@ def _get_material(slot: MaterialSlot, options: UsxImportOptions, cache: dict, pk
                     bsdf.inputs[0].default_value = color  # Base Color
     # Textures: for new materials, or for our own earlier untextured ones (never for user materials).
     ours = created or material.get('postal2_path')
-    if (textures is not None and slot.path is not None and slot.ref and ours
-            and not material.get('postal2_textured')):
-        root = read_material(textures.library, pkg, slot.ref)
+    if textures is not None and path is not None and ours and not material.get('postal2_textured'):
+        if slot.ref:
+            root = read_material(textures.library, pkg, slot.ref)
+        else:
+            root = read_material_path(textures.library, path)
         builder = build_material(material, root, UV_MAP_NAMES, options.pack_images, textures.images)
         material['postal2_textured'] = not builder.missing    # retried on the next import if not
         material['postal2_class'] = root.class_name if root is not None else ''
         material['postal2_vertex_color'] = builder.uses_vertex_color
         textures.missing.update(builder.missing)
         textures.textured += 1
-    cache[name] = material
+    cache[key] = material
     return material
 
 
@@ -401,7 +436,7 @@ def import_packages(context: Context, paths: list, options: UsxImportOptions) ->
     textures = None
     if options.import_textures:
         folders = [f for path in map(Path, paths) for f in game_folders(path)] + list(options.texture_folders)
-        textures = _TextureContext(folders, options)
+        textures = TextureContext(folders, options)
 
     for path in map(Path, paths):
         pkg = load_package(path)
@@ -422,7 +457,7 @@ def import_packages(context: Context, paths: list, options: UsxImportOptions) ->
                 source = 'RENDER'
             data = (_mesh_data_from_raw if source == 'RAW' else _mesh_data_from_render)(mesh, options.matrix)
             slots = mesh.materials or [MaterialSlot(None)]
-            materials = [_get_material(slot, options, material_cache, pkg, textures) for slot in slots]
+            materials = [get_material(slot, options, material_cache, pkg, textures) for slot in slots]
 
             me = _build_mesh(mesh.name, data, materials, options)
             # A material reading vertex colours needs the colour layer, white where the mesh has none.

@@ -5,7 +5,7 @@ Blender extension for getting assets in and out of **POSTAL 2** (Unreal Engine 2
 | | |
 |---|---|
 | Blender | 5.2 LTS (the only version tested) |
-| Import | Static meshes straight from POSTAL 2 packages: `File > Import > POSTAL 2 Static Meshes (.usx)` or drag and drop. Smoothing groups, up to 8 UV channels, vertex colors, `MCDCX_` collision hulls, and **textured node materials** built from the game's materials. Texture packages as images: `File > Import > POSTAL 2 Textures (.utx)` |
+| Import | Static meshes straight from POSTAL 2 packages: `File > Import > POSTAL 2 Static Meshes (.usx)` or drag and drop. Smoothing groups, up to 8 UV channels, vertex colors, `MCDCX_` collision hulls, and **textured node materials** built from the game's materials. Texture packages as images: `File > Import > POSTAL 2 Textures (.utx)`. **Characters and other skeletal meshes** with their skeleton, weights, head and animations: `File > Import > POSTAL 2 Skeletal Meshes (.ukx)` |
 | Export | ASE static meshes for PostEd: `File > Export > POSTAL 2 Static Mesh (.ase)`, plus a per-collection exporter, and a **Game Shading Preview** of how the game will shade them. `MCDCX_` collision objects parented under the exported objects come along automatically (*Advanced > Include Collision Children*). Smoothing groups are built so the game shades the mesh like Blender does (see below), and meshes imported from packages keep their original smoothing exactly |
 | Textures | DDS textures PostEd imports: `File > Export > POSTAL 2 Texture (.dds)`, or *Image > Export as POSTAL 2 Texture* in the Image Editor. DXT1/DXT3/DXT5 with a full mipmap chain |
 | License | GPL-3.0-or-later (see `LICENSE`) |
@@ -50,7 +50,7 @@ Tips:
 - **One surface, one mesh:** parts that should shade as one surface must be one mesh with merged vertices. Separate objects and loose parts shade separately, as they do in Blender.
 - **Double-sided faces** made by duplicating and flipping are fine: front and back get separate groups.
 - **Custom normals** (Weighted Normal modifier, normal transfer for hair or faces) are ignored by PostEd. The exporter warns.
-- **Static meshes only:** character (skeletal) meshes use a different format, which this add-on doesn't export yet.
+- **Static meshes only:** character (skeletal) meshes can be imported, but this add-on doesn't export them yet.
 
 ## Vertex Colors
 
@@ -100,6 +100,20 @@ Texture packages are found the way the game finds them: in the mesh package itse
 | Procedural textures (WetTexture and similar, drawn by the game at run time) | Their source texture |
 
 Additive blending (glows, light cones) has no exact Blender equivalent: it is approximated with alpha from the colour's brightness plus emission. The game lights and blends materials with its own renderer, so treat the result as a close, editable preview. Materials you created yourself are never changed: the importer only fills in materials it made.
+
+## Skeletal Meshes (.ukx)
+
+`File > Import > POSTAL 2 Skeletal Meshes (.ukx)` (or drag and drop) imports characters, animals and other skeletal meshes from animation packages. Each mesh becomes an **armature** with a **skinned mesh** (vertex groups and an Armature modifier), textured like static meshes, and its animation sequences become **actions**.
+
+- **Facing:** *Front View (-Y)* (default) turns characters to face -Y, Blender's front: press Numpad 1 and you see their face. *As in Game (+X)* keeps the orientation the game gives the mesh, so characters face +X and line up with static meshes imported from `.usx` packages.
+- **Game Origin** (off): offsets the mesh by its stored origin, as the game does, so the object origin is where the actor's location would be (for characters, the middle of the collision cylinder). Off, the origin is the mesh's own, usually between the feet.
+- **Head:** in the game a character's head is a separate skeletal mesh, attached to the body's head bone. Give the head mesh as `Package.Name` and it is attached the way the game does it: parented to the head bone (*Head Bone*, by default the bone whose name ends in "head"), so it follows the animations.
+- **Skins / Head Skins:** the game picks a character's materials per character, not per mesh. Give material paths (`Package.Group.Name`, comma-separated per material slot) to replace the mesh's own.
+- **Animations** (on): the mesh's animation set, or *Animation Set* (`Package.Name`). Without either, a set in the same package whose name matches the mesh's is used. *Sequences* filters them by name. Each sequence becomes an action named `Mesh.Sequence`, kept with a fake user; the armature stays in its rest pose. Keys are the stored keys with linear interpolation, frame 1 being the sequence start; the sequence's playback rate is stored in the action as `postal2_rate`. A whole character set (several hundred sequences) takes a few seconds.
+- **Bones** point along the game's bone axis toward their children, so they follow the limbs.
+- Meshes stored with only their game-ready render data (no editable base mesh) are rebuilt from that data, with the same result.
+
+Not imported: attachment sockets, the head's facial animations, and mesh LODs.
 
 ## Texture Packages (.utx)
 
@@ -153,8 +167,11 @@ core/                  format-independent helpers
 formats/               one subpackage per file format
   bcn.py               DXT1/DXT3/DXT5 encoder and decoder, uncompressed texture formats (numpy)
   ue2/                 plain-data package readers (no Blender): package container, library (finds
-                       packages, resolves references), StaticMesh, texture, material graphs
+                       packages, resolves references), StaticMesh, SkeletalMesh, MeshAnimation,
+                       texture, material graphs
   usx/                 .usx importer: importer (package data to Blender), properties, operators, menus
+  ukx/                 .ukx importer: skeleton (bone maths, numpy), importer (armatures, skinned
+                       meshes, heads, actions), properties, operators, menus
   utx/                 Blender images and node materials from game materials; .utx import
   dds/                 DDS export: writer (mips, PostEd rules, file), images (Blender pixels),
                        operators, menus
@@ -177,12 +194,14 @@ blender -b --factory-startup --python-exit-code 1 --python tests/smoothing_test.
 blender -b --factory-startup --python-exit-code 1 --python tests/export_regression.py
 blender -b --factory-startup --python-exit-code 1 --python tests/import_test.py [-- --packages DIR]
 blender -b --factory-startup --python-exit-code 1 --python tests/texture_test.py [-- --packages DIR]
+blender -b --factory-startup --python-exit-code 1 --python tests/skeletal_test.py [-- --packages DIR]
 ```
 
 - `smoke_test.py`: register/unregister cycles, Reload Scripts, and all UI draw paths.
 - `smoothing_test.py`: smoothing-group assignment on hand-built cases (vertex contacts, objects within the tolerance, more than 32 regions at a point, creases, stored masks, ASE values), and against Blender's own shading on real meshes: nothing Blender shows sharp may be smoothed in game, and smoothing may only be lost where one mask per face cannot express it. Also the game-normal rebuild, and the Game Shading Preview: exact results on cubes (flat, smooth, mirrored, custom export axes, inverted normals), collection instances, clearing, and that previews are never exported.
 - `import_test.py`: imports a synthetic package written by `tests/usx_fixture.py` with every option, then round-trips it through the ASE exporter. With `--packages DIR` (or `POSTAL2_PACKAGES`), it also imports every `.usx` in a folder of your own game files and checks winding, collision hulls, round-trip positions, and that the smoothing masks of sampled meshes survive import and export bit for bit. Game files never belong in this repository.
 - `texture_test.py`: decoder blocks with known values, encoder invariants and quality (cut-outs exact, flat colours, both DXT5 alpha modes), DDS files checked against a model of PostEd's DDS reader for every format and size, mip filtering, and the import of a synthetic texture and mesh package written by `tests/utx_fixture.py` (every material type, packages found through folders and the preferences, reuse). Also the DDS export, compared with Blender's own DDS reader. With `--packages DIR` (or `POSTAL2_TEXTURES`), it reads and decodes every texture in a folder of your own `.utx` files.
+- `skeletal_test.py`: reads and imports a synthetic animation package written by `tests/ukx_fixture.py`: an asymmetric character, the same mesh stored as render data only, a head and an animation set with a damaged key. Checks facing, that vertices on the joints sit on their bones, outward normals, weights, materials (including two materials with the same name from different packages), the head attachment, the actions, every option, and that the deformed mesh matches an independent skinning of the same keys. With `--packages DIR` (or `POSTAL2_ANIMATIONS`), it imports every skeletal mesh in a folder of your own `.ukx` files and plays every animation set against the same reference.
 - `export_regression.py`: exports nine fixed scenes and compares them **byte-for-byte** with `tests/golden/`. After an *intentional* output change, regenerate with `... export_regression.py -- --update` and review the diff before committing.
   It also runs checks: collision children, object-linked material slots, manual material order, the 16-bit size limits, and vertex colours landing on exactly the bytes Blender shows (every byte value, byte and float, corner and vertex domains), objects without colours don't shift the others, and the PostEd Check reports its errors and warnings (several at once). An export with errors writes no file.
 
