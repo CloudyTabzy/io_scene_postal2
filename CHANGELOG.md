@@ -2,6 +2,22 @@
 
 All notable changes to this extension. Versions follow [Semantic Versioning](https://semver.org/); the format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.6.0] - 2026-12-04
+
+### Added
+- **Include Collision Children** (export *Advanced*, on by default): `MCDCX_` collision objects parented under the exported objects are exported without being selected, as the importer creates them. Works for selection and collection exports, and is reported in a note.
+- PostEd Check, mesh size: errors for more than 65,535 triangles in one material, a material starting past index 65,535, or more than 65,536 distinct vertex positions (PostEd's mesh build stores these in 16 bits). A warning when the estimated number of game vertices exceeds 65,536.
+- PostEd Check: a warning when an object without materials gets the first material of the export.
+
+### Fixed
+- Object-linked material slots were ignored (the mesh's own materials were used), which could export the wrong material or fail.
+- Manual material mapping exported the materials in a random order between runs. It now follows the list.
+- Manual material mapping failed with an empty material slot.
+- The collection exporter's active-exporter bounds check never caught an invalid index.
+
+### Changed
+- The Game Shading Preview button has a normals icon instead of one that looked like an unticked toggle.
+
 ## [0.5.0] - 2026-12-04
 
 ### Added

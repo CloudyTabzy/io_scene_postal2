@@ -75,6 +75,10 @@ class VertexColorMixin:
 class AseExportMixin(TransformMixin, MaterialMappingMixin, VertexColorMixin):
     object_eval_state: EnumProperty(items=OBJECT_EVAL_STATE_ITEMS, name='Data', default='EVALUATED')
     smoothing_source: EnumProperty(items=SMOOTHING_SOURCE_ITEMS, name='Smoothing', default='AUTO')
+    include_collision_children: BoolProperty(
+        name='Include Collision Children', default=True,
+        description='Also export MCDCX_ collision objects parented under the exported objects, without '
+                    'selecting them (as the importer creates them)')
     should_invert_normals: BoolProperty(name='Invert Normals', default=False, description='Invert the normals of the exported geometry. This should be used if the software you are exporting to uses a different winding order than Blender')
     scct_versus_mcdcx_flip: BoolProperty(name='SCCT MCDCX Flip', default=False, description='Flip X and Y axes for MCDCX collision meshes only (for Splinter Cell: Chaos Theory Versus compatibility)')
 

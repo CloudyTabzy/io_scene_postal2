@@ -56,6 +56,37 @@ def check_material_name(name: str) -> tuple[list, list]:
     return errors, warnings
 
 
+INDEX_LIMIT = 65536     # PostEd's mesh build keeps vertex indices and section fields in 16 bits
+
+
+def check_mesh_size(section_triangles: list, unique_positions: int, render_vertices: int | None) -> tuple[list, list]:
+    """(errors, warnings) for the 16-bit limits of a built static mesh.
+
+    section_triangles: triangles per material, in material order (one section each).
+    unique_positions: distinct vertex positions, a lower bound for the render vertices.
+    render_vertices: estimated render vertices after PostEd merges identical corners, or None when the
+    corner count is already within the limit."""
+    errors, warnings = [], []
+    first_index = 0
+    for number, triangles in enumerate(section_triangles, start=1):
+        if triangles > INDEX_LIMIT - 1:
+            errors.append(f'Material #{number} has {triangles:,} triangles; PostEd counts at most 65,535 per '
+                          f'material. Split the mesh or the material')
+        if first_index > INDEX_LIMIT - 1:
+            errors.append(f'Material #{number} would start at index {first_index:,}; PostEd stores where each '
+                          f'material starts in 16 bits, so the triangles of the materials before it must stay '
+                          f'under 21,845. Split the mesh')
+        first_index += 3 * triangles
+    if unique_positions > INDEX_LIMIT:
+        errors.append(f'The mesh has {unique_positions:,} distinct vertex positions; PostEd\'s vertex indices are '
+                      f'16-bit (at most 65,536 vertices). Split the mesh')
+    elif render_vertices is not None and render_vertices > INDEX_LIMIT:
+        warnings.append(f'The mesh needs about {render_vertices:,} vertices in the game (corners differing in '
+                        f'position, normal, UVs or colour), over the 16-bit limit of 65,536: it will most likely '
+                        f'import corrupted. Split the mesh')
+    return errors, warnings
+
+
 @dataclass
 class CheckResult:
     """What a check (or an export) found, for display."""

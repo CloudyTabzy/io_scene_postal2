@@ -13,8 +13,9 @@ from mathutils import Matrix, Vector
 
 from ...core.materials import get_unique_materials
 from ...core.transform import resolve_transform_settings
-from ...core.traversal import dfs_collection_objects, dfs_objects_recursive
+from ...core.traversal import DfsObject, dfs_collection_objects, dfs_objects_recursive
 from .builder import ASEBuildError, ASEBuildOptions, build_ase
+from .model import is_collision_name
 from . import validation
 from .preview import PreviewError, build_preview, clear_preview, is_preview, preview_objects
 from .properties import AseExportMixin, MaterialMappingMixin, VertexColorMixin, get_vertex_color_attributes_from_objects
@@ -46,7 +47,7 @@ def _get_collection_export_operator_from_context(context: Context) -> 'POSTAL2_O
     collection = _get_collection_from_context(context)
     if collection is None or collection.active_exporter_index is None:
         return None
-    if 0 > collection.active_exporter_index >= len(collection.exporters):
+    if not 0 <= collection.active_exporter_index < len(collection.exporters):
         return None
     exporter = collection.exporters[collection.active_exporter_index]
     # TODO: make sure this is actually an ASE exporter.
@@ -58,6 +59,33 @@ def _get_selected_mesh_objects(context: Context) -> List[Object]:
         return []
     dfs_objects = list(filter(lambda x: x.obj.type == 'MESH', dfs_objects_recursive(context.selected_objects)))
     return [x.obj for x in dfs_objects]
+
+
+def _collision_children(objects: Iterable[Object], props: AseExportMixin) -> List[Object]:
+    """MCDCX_ collision meshes parented (at any depth) under `objects` and not among them."""
+    if not props.include_collision_children:
+        return []
+    seen = set(objects)
+    children = []
+    for obj in list(seen):
+        for child in obj.children_recursive:
+            if child.type == 'MESH' and is_collision_name(child.name) and child not in seen:
+                seen.add(child)
+                children.append(child)
+    return sorted(children, key=lambda x: x.name)
+
+
+def _export_selection(context: Context, props: AseExportMixin) -> tuple[List[Object], List[Object]]:
+    """(objects to export, collision children added to the selection). Preview objects are left out."""
+    selected = [x for x in (context.selected_objects or []) if not is_preview(x)]
+    children = _collision_children(selected, props)
+    return selected + children, children
+
+
+def _note_collision_children(ase, children):
+    if children:
+        ase.notes.insert(0, f'Included {len(children)} MCDCX_ collision child object(s): '
+                            + ', '.join(x.name for x in children[:6]) + (' ...' if len(children) > 6 else ''))
 
 
 def _get_unique_materials_from_selected_objects(context: Context) -> List[Material]:
@@ -302,20 +330,22 @@ class POSTAL2_OT_ase_collection_vertex_color_attributes_populate(VertexColorAttr
 def _apply_material_mapping(materials: list[Material], material_mapping_mixin: MaterialMappingMixin):
     # Sort the materials based on the order in the material order list, keeping in mind that the material order list
     # may not contain all the materials used by the objects in the collection.
-    material_names = {x.key for x in material_mapping_mixin.material_mapping}
-    material_names_map = {x: i for i, x in enumerate(material_names)}
+    # Position in the list (a dict keeps insertion order; a set did not, so the order changed between runs).
+    material_names_map = {}
+    for item in material_mapping_mixin.material_mapping:
+        material_names_map.setdefault(item.key, len(material_names_map))
 
     # Split the list of materials into two lists: one for materials that appear in the material order list, and one
     # for materials that do not. Then append the two lists together, with the ordered materials first.
     ordered_materials = []
     unordered_materials = []
     for material in materials:
-        if material.name in material_names_map:
+        if material is not None and material.name in material_names_map:
             ordered_materials.append(material)
         else:
             unordered_materials.append(material)
 
-    ordered_materials.sort(key=lambda x: material_names_map.get(x.name, len(material_names)))
+    ordered_materials.sort(key=lambda x: material_names_map[x.name])
     return ordered_materials + unordered_materials
 
 
@@ -418,15 +448,15 @@ class POSTAL2_OT_ase_export(Operator, ExportHelper):
     def execute(self, context):
         pg = cast(AseExportMixin, context.scene.postal2.ase_export)
 
-        mesh_objects = _get_selected_mesh_objects(context)
+        objects, collision_children = _export_selection(context, pg)
+        mesh_objects = [x.obj for x in dfs_objects_recursive(objects) if x.obj.type == 'MESH']
         options = ASEBuildOptions()
         _options_build(options, pg, mesh_objects)
 
         try:
-            assert context.selected_objects is not None
-            dfs_objects = dfs_objects_recursive(context.selected_objects)
-            ase = build_ase(context, options, dfs_objects)
-            if _blocked(self, ase, context.selected_objects):
+            ase = build_ase(context, options, dfs_objects_recursive(objects))
+            _note_collision_children(ase, collision_children)
+            if _blocked(self, ase, objects):
                 return {'CANCELLED'}
 
             # Calculate some statistics about the ASE file to display in the console.
@@ -475,6 +505,11 @@ class POSTAL2_OT_ase_export_collection(Operator, ExportHelper, AseExportMixin):
             return {'CANCELLED'}
 
         dfs_objects = list(filter(lambda x: x.obj.type == 'MESH', dfs_collection_objects(collection)))
+        # Collision children of the collection's own objects that live outside the collection.
+        in_collection = {x.obj for x in dfs_objects}
+        collision_children = [child for child in _collision_children([x.obj for x in dfs_objects if not x.instance_objects], self)
+                              if child not in in_collection]
+        dfs_objects += [DfsObject(child, [], child.matrix_world) for child in collision_children]
 
         # Get all the materials used by the objects in the collection.
         mesh_objects = [x.obj for x in dfs_objects]
@@ -494,6 +529,7 @@ class POSTAL2_OT_ase_export_collection(Operator, ExportHelper, AseExportMixin):
         except ASEBuildError as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
+        _note_collision_children(ase, collision_children)
         if _blocked(self, ase, mesh_objects):
             return {'CANCELLED'}
 
@@ -526,12 +562,13 @@ class POSTAL2_OT_ase_check(Operator):
         return True
 
     def execute(self, context):
-        selected = [x for x in context.selected_objects if not is_preview(x)]
         pg = cast(AseExportMixin, context.scene.postal2.ase_export)
+        selected, collision_children = _export_selection(context, pg)
         options = ASEBuildOptions()
-        _options_build(options, pg, [x for x in selected if x.type == 'MESH'])
+        _options_build(options, pg, [x.obj for x in dfs_objects_recursive(selected) if x.obj.type == 'MESH'])
         try:
             ase = build_ase(context, options, dfs_objects_recursive(selected))
+            _note_collision_children(ase, collision_children)
             result = _check_result(ase, selected)
         except ASEBuildError as e:
             result = CheckResult(errors=[str(e)], objects=[x.name for x in selected])

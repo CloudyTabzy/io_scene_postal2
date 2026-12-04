@@ -73,6 +73,19 @@ def check_reload(addon):
     return addon
 
 
+def check_icons():
+    """The stand-in layout accepts any icon name; real Blender rejects unknown ones at draw time."""
+    import re
+    known = set(bpy.types.UILayout.bl_rna.functions['label'].parameters['icon'].enum_items.keys())
+    used = set()
+    for path in REPO.rglob('*.py'):
+        if 'tests' not in path.parts:
+            used |= set(re.findall(r"icon=['\"]([A-Z0-9_]+)['\"]", path.read_text(encoding='utf-8')))
+    unknown = sorted(used - known)
+    assert used and not unknown, f'unknown icons: {unknown}'
+    print(f'[PASS] icons ({len(used)} names used, all exist)')
+
+
 def check_draw(addon):
     # Addon is registered at this point (by check_reload).
     ops = sys.modules[f'{PACKAGE}.formats.ase.operators']
@@ -138,6 +151,7 @@ def main():
     addon = importlib.import_module(PACKAGE)
     check_registration(addon)
     addon = check_reload(addon)
+    check_icons()
     check_draw(addon)
     print('Smoke test OK')
 

@@ -89,6 +89,7 @@ def draw_advanced_panel(layout: UILayout, props):
         advanced_panel.use_property_decorate = False
         advanced_panel.prop(props, 'object_eval_state')
         advanced_panel.prop(props, 'smoothing_source')
+        advanced_panel.prop(props, 'include_collision_children')
 
         fixes_header, fixes_panel = advanced_panel.panel('Fixes', default_closed=True)
         fixes_header.label(text='Fixes')
@@ -153,7 +154,7 @@ class POSTAL2_PT_game_shading_preview(Panel):
         layout = self.layout
         previews = preview_objects()
         column = layout.column(align=True)
-        column.operator('postal2.game_shading_preview', icon='SHADING_SOLID',
+        column.operator('postal2.game_shading_preview', icon='NORMALS_VERTEX_FACE',
                         text='Refresh Preview' if previews else 'Preview Game Shading')
         if not previews:
             layout.label(text='Uses the scene export settings', icon='INFO')

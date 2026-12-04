@@ -1,7 +1,7 @@
 """Convert Blender objects into an ASEScene."""
 
 import math
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from typing import Dict, Iterable, List, Optional, cast
 
 import bmesh
@@ -12,7 +12,8 @@ from ...core.transform import get_coordinate_system_transform
 from ...core.traversal import DfsObject
 from .model import ASEScene, ASEGeometryObject, ASEFace, ASEFaceNormal, ASEVertexNormal, ASEUVLayer, ASESource, PREVIEW_SOURCE_PROPERTY, RENDER_NODE_NAME, is_collision_name
 from .smoothing import GROUP_COUNT, STORED_MASKS_ATTRIBUTE, SmoothingMesh, assign_smoothing
-from .validation import check_material_name, srgb_to_byte
+from .game_shading import game_corner_normals
+from .validation import INDEX_LIMIT, check_material_name, check_mesh_size, srgb_to_byte
 
 # Largest concave dihedral angle accepted on MCDCX_ collision hulls.
 COLLISION_CONVEX_TOLERANCE = math.radians(1.0)
@@ -124,6 +125,35 @@ class _ColorReport:
             ase.notes.append('Vertex colours exported. In POSTAL 2 they show only through a material that uses a '
                              'VertexColor material (e.g. a Combiner mask or a Shader opacity), which reads alpha, '
                              'i.e. the red channel')
+
+
+def _check_size(geometry_object: ASEGeometryObject, ase: ASEScene):
+    """16-bit limits of PostEd's mesh build (render geometry with smoothing assigned)."""
+    faces = geometry_object.faces
+    counts = Counter(face.material_index for face in faces)
+    sections = [counts[m] for m in sorted(counts)]
+    corners = 3 * len(faces)
+    if corners <= INDEX_LIMIT and max(sections, default=0) < INDEX_LIMIT:
+        return      # within every limit whatever PostEd merges
+    rounded = [tuple(round(c, 4) for c in v) for v in geometry_object.vertices]    # as written (%.4f)
+    estimate = None
+    unique_positions = len(set(rounded))
+    if corners > INDEX_LIMIT and unique_positions <= INDEX_LIMIT:
+        # The game merges corners equal in position, normal, UVs and colour [Inferred].
+        normals = game_corner_normals([tuple(v) for v in geometry_object.vertices],
+                                      [(f.a, f.b, f.c) for f in faces], [f.smoothing for f in faces])
+        layers = [layer.texture_vertices for layer in geometry_object.uv_layers]
+        colors = geometry_object.vertex_colors
+        keys = set()
+        for face, loops, corner_normals in zip(faces, geometry_object.texture_vertex_faces, normals):
+            for v, loop, n in zip((face.a, face.b, face.c), loops, corner_normals):
+                keys.add((rounded[v], tuple(round(c, 4) for c in n),
+                          tuple((round(layer[loop][0], 4), round(layer[loop][1], 4)) for layer in layers),
+                          colors[loop] if colors else None))
+        estimate = len(keys)
+    errors, warnings = check_mesh_size(sections, unique_positions, estimate)
+    ase.errors.extend(errors)
+    ase.warnings.extend(warnings)
 
 
 def _names(names, limit=4):
@@ -244,17 +274,26 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
 
             material_indices = []
             if not geometry_object.is_collision:
-                for mesh_material_index, material in enumerate(obj.data.materials): # TODO: this needs to use the evaluated object, doesn't it?
+                # The object's slots, as evaluated when exporting evaluated data: they honour
+                # object-linked slots (obj.data.materials would only list the mesh's own).
+                slots = (evaluated_object or obj).material_slots
+                for slot_index, slot in enumerate(slots):
+                    material = slot.material
                     if material is None:
-                        ase.errors.append(f'Material slot {mesh_material_index + 1} of \'{obj.name}\' is empty: '
+                        ase.errors.append(f'Material slot {slot_index + 1} of \'{obj.name}\' is empty: '
                                           f'assign a material or remove the slot')
                         material_indices.append(0)
                         continue
+                    if material.name not in ase.materials:
+                        ase.materials.append(material.name)
                     material_indices.append(ase.materials.index(material.name))
 
             if len(material_indices) == 0:
                 # If no materials are assigned to the mesh, just have a single empty material.
                 material_indices.append(0)
+                if not geometry_object.is_collision and ase.materials[0] != '':
+                    ase.warnings.append(f'\'{obj.name}\' has no materials: its faces get the first material of the '
+                                        f'export (\'{ase.materials[0]}\')')
 
             mesh_data.calc_loop_triangles()
 
@@ -379,6 +418,7 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
                 ase.warnings.append(f'More than {GROUP_COUNT} smoothing groups meet in one place: '
                                     f'{smoothing.unresolved_conflicts} touching group pairs had to share a group and '
                                     f'will be smoothed together in game (the most similar surfaces were chosen)')
+            _check_size(geometry_object, ase)
 
         ase.geometry_objects.append(geometry_object)
     

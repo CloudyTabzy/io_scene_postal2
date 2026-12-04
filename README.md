@@ -6,7 +6,7 @@ Blender extension for getting assets in and out of **POSTAL 2** (Unreal Engine 2
 |---|---|
 | Blender | 5.2 LTS (the only version tested) |
 | Import | Static meshes straight from POSTAL 2 packages: `File > Import > POSTAL 2 Static Meshes (.usx)` or drag and drop. Smoothing groups, up to 8 UV channels, vertex colors, material slots and `MCDCX_` collision hulls |
-| Export | ASE static meshes for PostEd: `File > Export > POSTAL 2 Static Mesh (.ase)`, plus a per-collection exporter, and a **Game Shading Preview** of how the game will shade them. Smoothing groups are built so the game shades the mesh like Blender does (see below), and meshes imported from packages keep their original smoothing exactly |
+| Export | ASE static meshes for PostEd: `File > Export > POSTAL 2 Static Mesh (.ase)`, plus a per-collection exporter, and a **Game Shading Preview** of how the game will shade them. `MCDCX_` collision objects parented under the exported objects come along automatically (*Advanced > Include Collision Children*). Smoothing groups are built so the game shades the mesh like Blender does (see below), and meshes imported from packages keep their original smoothing exactly |
 | License | GPL-3.0-or-later (see `LICENSE`) |
 
 ## Smoothing on Export
@@ -69,8 +69,10 @@ Exports are checked for things PostEd would get wrong. **Errors** cancel the exp
 | Material name with characters outside Latin-1 | Error | PostEd reads Latin-1 text |
 | Empty material slot, or faces using a slot that doesn't exist | Error | Faces would get the wrong material |
 | `MCDCX_` collision mesh not closed, or not convex | Error | Collision hulls must be closed and convex |
+| More than 65,535 triangles in one material, a material starting past index 65,535 (more than 21,845 triangles in the materials before it), or more than 65,536 distinct vertex positions | Error | PostEd's mesh build stores these in 16 bits; the mesh would come out corrupted. Split it |
+| About 65,536 game vertices or more (corners that differ in position, normal, UVs or colour) | Warning | Same 16-bit limit, estimated: split the mesh |
 | Material name with a Blender duplicate suffix (`Brick.001`) or a package path (`Package.Name`) | Warning | PostEd matches the bare material name only, so it finds none. Rename the material, or map it under *Materials > Manual* |
-| Objects without materials | Warning | Their faces get no material |
+| Objects without materials | Warning | Their faces get no material, or the first material of the export when other objects have materials |
 | Some objects without the exported colour attribute | Warning | Exported white |
 | Vertex alpha that differs from red | Warning | PostEd replaces alpha with red |
 | Float colours outside 0–1 | Warning | Clamped |
@@ -122,7 +124,7 @@ blender -b --factory-startup --python-exit-code 1 --python tests/import_test.py 
 - `smoothing_test.py`: smoothing-group assignment on hand-built cases (vertex contacts, objects within the tolerance, more than 32 regions at a point, creases, stored masks, ASE values), and against Blender's own shading on real meshes: nothing Blender shows sharp may be smoothed in game, and smoothing may only be lost where one mask per face cannot express it. Also the game-normal rebuild, and the Game Shading Preview: exact results on cubes (flat, smooth, mirrored, custom export axes, inverted normals), collection instances, clearing, and that previews are never exported.
 - `import_test.py`: imports a synthetic package written by `tests/usx_fixture.py` with every option, then round-trips it through the ASE exporter. With `--packages DIR` (or `POSTAL2_PACKAGES`), it also imports every `.usx` in a folder of your own game files and checks winding, collision hulls, round-trip positions, and that the smoothing masks of sampled meshes survive import and export bit for bit. Game files never belong in this repository.
 - `export_regression.py`: exports nine fixed scenes and compares them **byte-for-byte** with `tests/golden/`. After an *intentional* output change, regenerate with `... export_regression.py -- --update` and review the diff before committing.
-  It also runs checks: vertex colours land on exactly the bytes Blender shows (every byte value, byte and float, corner and vertex domains), objects without colours don't shift the others, and the PostEd Check reports its errors and warnings (several at once). An export with errors writes no file.
+  It also runs checks: collision children, object-linked material slots, manual material order, the 16-bit size limits, and vertex colours landing on exactly the bytes Blender shows (every byte value, byte and float, corner and vertex domains), objects without colours don't shift the others, and the PostEd Check reports its errors and warnings (several at once). An export with errors writes no file.
 
 Build an installable zip:
 

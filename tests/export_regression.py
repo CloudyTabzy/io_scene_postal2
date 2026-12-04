@@ -470,8 +470,111 @@ def check_clean_scene(tmp):
     return [] if result.ok and not result.warnings else [f'clean cube reported {result.errors + result.warnings}']
 
 
+def ase_nodes_and_bitmaps(path):
+    text = path.read_text(encoding='latin-1')
+    nodes = [line.split('"')[1] for line in text.splitlines() if line.strip().startswith('*NODE_NAME')]
+    bitmaps = [line.split('"')[1] for line in text.splitlines() if line.strip().startswith('*BITMAP')]
+    return nodes, bitmaps
+
+
+def check_collision_children(tmp):
+    """MCDCX_ children of exported objects come along without being selected (option, on by default)."""
+    problems = []
+    render = make_mesh_object('SM_Box', cube)
+    render.data.materials.append(material('M_Box'))
+    hull = make_mesh_object('MCDCX_SM_Box', lambda bm: cube(bm, size=2.2), uv=False)
+    hull.parent = render
+    path = tmp / 'children.ase'
+    select_only([render])
+    call_operator(OP_EXPORT, filepath=str(path))
+    nodes, _ = ase_nodes_and_bitmaps(path)
+    if 'MCDCX_SM_Box' not in nodes:
+        problems.append(f'collision child not exported: {nodes}')
+    if not any('MCDCX_SM_Box' in n for n in validation_module().last_check.notes):
+        problems.append('no note about the included collision child')
+    export_settings(bpy.context.scene).include_collision_children = False
+    path = tmp / 'no_children.ase'
+    call_operator(OP_EXPORT, filepath=str(path))
+    if 'MCDCX_SM_Box' in ase_nodes_and_bitmaps(path)[0]:
+        problems.append('collision child exported with the option off')
+    return problems
+
+
+def check_object_linked_materials(tmp):
+    """Object-linked material slots win over the mesh's own materials (they used to be ignored)."""
+    problems = []
+    obj = make_mesh_object('SM_Linked', cube)
+    obj.data.materials.append(material('M_MeshLevel'))
+    obj.material_slots[0].link = 'OBJECT'
+    obj.material_slots[0].material = material('M_ObjectLevel')
+    bare = make_mesh_object('SM_Bare', lambda bm: cube(bm, matrix=Matrix.Translation((5.0, 0.0, 0.0))))
+    path = tmp / 'linked.ase'
+    select_only([obj, bare])
+    call_operator(OP_EXPORT, filepath=str(path))
+    _, bitmaps = ase_nodes_and_bitmaps(path)
+    if not any('M_ObjectLevel' in b for b in bitmaps) or any('M_MeshLevel' in b for b in bitmaps):
+        problems.append(f'object-linked material not used: {bitmaps}')
+    if not any("'SM_Bare' has no materials" in w for w in validation_module().last_check.warnings):
+        problems.append('no warning for the object without materials')
+    return problems
+
+
+def check_manual_material_order(tmp):
+    """Manual material mapping keeps the list order (it came from a set, so the order varied by run)."""
+    names = ['M_E', 'M_B', 'M_D', 'M_A', 'M_C']
+    obj = make_mesh_object('SM_Five', cube)
+    for name in sorted(names):
+        obj.data.materials.append(material(name))
+    for i, poly in enumerate(obj.data.polygons):
+        poly.material_index = i % 5
+    settings = export_settings(bpy.context.scene)
+    settings.material_mode = 'MANUAL'
+    for name in names:
+        item = settings.material_mapping.add()
+        item.key = item.value = name
+    path = tmp / 'order.ase'
+    select_only([obj])
+    call_operator(OP_EXPORT, filepath=str(path))
+    order = [b.strip('\\').rsplit('.', 1)[0] for b in ase_nodes_and_bitmaps(path)[1]]
+    return [] if order == names else [f'material order {order}, expected {names}']
+
+
+def check_size_limits(tmp):
+    """PostEd's 16-bit limits: the check function itself, and a real mesh whose second material
+    would start past index 65,535 (22,050 triangles in the first)."""
+    problems = []
+    validation = validation_module()
+    errors, warnings = validation.check_mesh_size([65536], 10, None)
+    if not any('65,535 per material' in e for e in errors):
+        problems.append('section over 65,535 triangles not an error')
+    errors, warnings = validation.check_mesh_size([30000, 10], 100, None)
+    if not any('start at index' in e for e in errors):
+        problems.append('section start over 65,535 not an error')
+    errors, warnings = validation.check_mesh_size([20000], 70000, None)
+    if not any('distinct vertex positions' in e for e in errors):
+        problems.append('over 65,536 positions not an error')
+    errors, warnings = validation.check_mesh_size([20000], 30000, 70000)
+    if errors or not any('about 70,000 vertices' in w for w in warnings):
+        problems.append('estimated vertices over the limit not a warning')
+    if validation.check_mesh_size([21000, 5], 30000, 40000) != ([], []):
+        problems.append('a mesh within the limits was flagged')
+
+    obj = make_mesh_object('SM_Big', lambda bm: bmesh.ops.create_grid(bm, x_segments=105, y_segments=105, size=50.0))
+    obj.data.materials.append(material('M_Big'))
+    obj.data.materials.append(material('M_Small'))
+    obj.data.polygons[0].material_index = 1
+    result = run_check([obj])
+    if not any('Material #2 would start at index' in e for e in result.errors):
+        problems.append(f'big mesh: expected the section start error, got {result.errors}')
+    return problems
+
+
 CHECKS = {
     'vertex_colors_exact': check_vertex_colors_exact,
+    'collision_children': check_collision_children,
+    'object_linked_materials': check_object_linked_materials,
+    'manual_material_order': check_manual_material_order,
+    'size_limits': check_size_limits,
     'mixed_vertex_colors': check_mixed_vertex_colors,
     'vertex_color_alpha': check_vertex_color_alpha,
     'material_names': check_material_names,
