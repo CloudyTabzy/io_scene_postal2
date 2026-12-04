@@ -50,11 +50,18 @@ def load_addon():
     return module
 
 
-def call_operator(idname: str, **kwargs):
+def call_operator(idname: str, expect: str = 'FINISHED', **kwargs):
     category, name = idname.split('.')
-    result = getattr(getattr(bpy.ops, category), name)(**kwargs)
-    if 'FINISHED' not in result:
-        raise RuntimeError(f'{idname} returned {result}')
+    try:
+        result = getattr(getattr(bpy.ops, category), name)(**kwargs)
+    except RuntimeError as e:
+        # bpy.ops raises when the operator reports an ERROR (it then returns CANCELLED).
+        if expect != 'CANCELLED':
+            raise
+        print(f'  operator error (expected): {e}')
+        return
+    if expect not in result:
+        raise RuntimeError(f'{idname} returned {result}, expected {expect}')
 
 
 # --- Scene helpers -------------------------------------------------------------
@@ -271,6 +278,20 @@ def case_material_rename(path):
     call_operator(OP_EXPORT, filepath=str(path))
 
 
+# --- Expected failures: the export must be cancelled and write no file -------------------
+
+def fail_non_latin1_material(path):
+    obj = make_mesh_object('SM_Cube', cube)
+    obj.data.materials.append(material('M_Стена'))  # Cyrillic, not Latin-1
+    select_only([obj])
+    call_operator(OP_EXPORT, expect='CANCELLED', filepath=str(path))
+
+
+FAILURE_CASES = {
+    'non_latin1_material': fail_non_latin1_material,
+}
+
+
 CASES = {
     'basic_cube': case_basic_cube,
     'vertex_colors': case_vertex_colors,
@@ -312,9 +333,19 @@ def main():
                 print(f'[FAIL] {name}: output differs from {golden}')
             else:
                 print(f'[PASS] {name}')
+        if not args.cases:
+            for name, case in FAILURE_CASES.items():
+                reset_scene()
+                out = Path(tmp) / f'{name}.ase'
+                case(out)
+                if out.exists():
+                    failures.append(name)
+                    print(f'[FAIL] {name}: export was cancelled but still wrote {out.name}')
+                else:
+                    print(f'[PASS] {name} (cancelled as expected)')
     if failures:
         raise SystemExit(f'Export regression failed: {", ".join(failures)}')
-    print(f'Export regression OK ({len(names)} cases)')
+    print(f'Export regression OK ({len(names)} cases' + ('' if args.cases else f' + {len(FAILURE_CASES)} failure cases') + ')')
 
 
 main()

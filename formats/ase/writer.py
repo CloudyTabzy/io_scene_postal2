@@ -1,7 +1,8 @@
 """Serialise an ASEScene to the ASE text format PostEd reads."""
 
+import io
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, TextIO
 
 from .model import ASEScene
 
@@ -58,14 +59,36 @@ class ASECommand(object):
         return child
 
 
-def write_ase(filepath: str, ase: ASEScene):
-    ASEWriter(filepath).write(ase)
+# PostEd reads each byte of a text file as one Latin-1 character (Unicode only from
+# UTF-16 files with a BOM) and accepts LF, CRLF or CR line endings.
+ENCODING = 'latin-1'
+NEWLINE = '\n'
+
+
+class ASEWriteError(Exception):
+    pass
+
+
+def write_ase(filepath: str | Path, ase: ASEScene):
+    """Serialise `ase` and write it to `filepath` (Latin-1, LF line endings)."""
+    buffer = io.StringIO(newline=NEWLINE)
+    ASEWriter(buffer).write(ase)
+    text = buffer.getvalue()
+    try:
+        data = text.encode(ENCODING)
+    except UnicodeEncodeError as e:
+        line = text.count('\n', 0, e.start) + 1
+        raise ASEWriteError(
+            f'ASE line {line} contains characters PostEd cannot read ({e.object[e.start:e.end]!r}). '
+            f'Rename the material or object using Latin-1 (ideally plain ASCII) characters.') from e
+    with open(filepath, 'wb') as fp:
+        fp.write(data)
 
 
 class ASEWriter(object):
 
-    def __init__(self, file: int | str | Path):
-        self.fp = open(file, 'w')
+    def __init__(self, fp: TextIO):
+        self.fp = fp
         self.indent = 0
 
     def write_datum(self, datum: Datum):

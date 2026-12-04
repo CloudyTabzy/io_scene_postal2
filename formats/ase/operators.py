@@ -15,7 +15,7 @@ from ...core.traversal import dfs_collection_objects, dfs_objects_recursive
 from .builder import ASEBuildError, ASEBuildOptions, build_ase
 from .properties import AseExportMixin, MaterialMappingMixin, VertexColorMixin, get_vertex_color_attributes_from_objects
 from .ui import draw_advanced_panel, draw_materials_panel, draw_transform_panel, draw_vertex_colors_panel
-from .writer import write_ase
+from .writer import ASEWriteError, write_ase
 
 EXPORT_SPACE_ITEMS = (
     ('WORLD', 'World Space', 'Export the collection in world space'),
@@ -406,7 +406,7 @@ class POSTAL2_OT_ase_export(Operator, ExportHelper):
             write_ase(self.filepath, ase)
             self.report({'INFO'}, f'ASE exported successfully ({object_count} objects, {material_count} materials, {face_count} faces, {vertex_count} vertices)')
             return {'FINISHED'}
-        except ASEBuildError as e:
+        except (ASEBuildError, ASEWriteError) as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
 
@@ -466,6 +466,9 @@ class POSTAL2_OT_ase_export_collection(Operator, ExportHelper, AseExportMixin):
 
         try:
             write_ase(self.filepath, ase)
+        except ASEWriteError as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
         except PermissionError as e:
             self.report({'ERROR'}, 'POSTAL 2 ASE export: ' + str(e))
             return {'CANCELLED'}
