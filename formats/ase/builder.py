@@ -5,7 +5,6 @@ from collections import OrderedDict
 from typing import Dict, Iterable, List, Optional, cast
 
 import bmesh
-import bpy
 from bpy.types import Context, Material, Mesh
 from mathutils import Matrix, Vector
 
@@ -91,34 +90,32 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
             if geometry_object.is_collision:
                 # Test that collision meshes are manifold and convex.
                 bm = bmesh.new()
-                bm.from_mesh(obj.data)
-                for edge in bm.edges:
-                    if not edge.is_manifold:
-                        del bm
-                        raise ASEBuildError(f'Collision mesh \'{obj.name}\' is not manifold')
-                    if not edge.is_convex:
-                        del bm
-                        raise ASEBuildError(f'Collision mesh \'{obj.name}\' is not convex')
+                try:
+                    bm.from_mesh(obj.data)
+                    for edge in bm.edges:
+                        if not edge.is_manifold:
+                            raise ASEBuildError(f'Collision mesh \'{obj.name}\' is not manifold')
+                        if not edge.is_convex:
+                            raise ASEBuildError(f'Collision mesh \'{obj.name}\' is not convex')
+                finally:
+                    bm.free()
 
             matrix_world = dfs_object.matrix_world
 
             # Save the active color name for vertex color export.
             active_color_name = obj.data.color_attributes.active_color_name
 
+            # Owner of a temporary evaluated mesh, cleared at the end of this iteration.
+            evaluated_object = None
             match options.object_eval_state:
                 case 'ORIGINAL':
-                    mesh_object = obj
-                    mesh_data = mesh_object.data
+                    mesh_data = obj.data
                 case 'EVALUATED':
-                    # Evaluate the mesh after modifiers are applied
+                    # Evaluate the mesh after modifiers are applied. to_mesh() returns a temporary
+                    # mesh owned by the evaluated object (not added to bpy.data).
                     depsgraph = context.evaluated_depsgraph_get()
-                    bm = bmesh.new()
-                    bm.from_object(obj, depsgraph)
-                    mesh_data = bpy.data.meshes.new('')
-                    bm.to_mesh(mesh_data)
-                    del bm
-                    mesh_object = bpy.data.objects.new('', mesh_data)
-                    mesh_object.matrix_world = matrix_world
+                    evaluated_object = obj.evaluated_get(depsgraph)
+                    mesh_data = evaluated_object.to_mesh(preserve_all_data_layers=True, depsgraph=depsgraph)
                 case _:
                     assert False, f"Invalid object_eval_state '{options.object_eval_state}'"
 
@@ -207,23 +204,26 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
                 # Normals
                 for _, loop_triangle in enumerate(mesh_data.loop_triangles):
                     face_normal = ASEFaceNormal()
-                    face_normal.normal = loop_triangle.normal
+                    # Copy: RNA vectors are live views into the (possibly temporary) mesh.
+                    face_normal.normal = tuple(loop_triangle.normal)
                     face_normal.vertex_normals = []
                     for i in loop_triangle_index_order:
                         vertex_normal = ASEVertexNormal()
                         vertex_normal.vertex_index = geometry_object.vertex_offset + mesh_data.loops[loop_triangle.loops[i]].vertex_index
-                        vertex_normal.normal = loop_triangle.split_normals[i]
+                        vertex_normal.normal = tuple(loop_triangle.split_normals[i])
                         if should_invert_normals:
                             vertex_normal.normal = (-Vector(vertex_normal.normal)).to_tuple()
                         face_normal.vertex_normals.append(vertex_normal)
                     geometry_object.face_normals.append(face_normal)
 
                 # Texture Coordinates
-                for i, uv_layer_data in enumerate([x.data for x in mesh_data.uv_layers]):
+                loop_count = len(mesh_data.loops)
+                for i, mesh_uv_layer in enumerate(mesh_data.uv_layers):
                     uv_layer = geometry_object.uv_layers[i]
-                    for loop_index, loop in enumerate(mesh_data.loops):
-                        u, v = uv_layer_data[loop_index].uv
-                        uv_layer.texture_vertices.append((u, v, 0.0))
+                    uvs = [0.0] * (loop_count * 2)
+                    mesh_uv_layer.uv.foreach_get('vector', uvs)
+                    for loop_index in range(loop_count):
+                        uv_layer.texture_vertices.append((uvs[loop_index * 2], uvs[loop_index * 2 + 1], 0.0))
 
                 # Add zeroed texture vertices for any missing UV layers.
                 for i in range(len(mesh_data.uv_layers), max_uv_layers):
@@ -260,6 +260,9 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
             # Update data offsets for next iteration
             geometry_object.texture_vertex_offset += len(mesh_data.loops)
             geometry_object.vertex_offset = len(geometry_object.vertices)
+
+            if evaluated_object is not None:
+                evaluated_object.to_mesh_clear()
 
             dfs_objects_processed += 1
             context.window_manager.progress_update(dfs_objects_processed)

@@ -1,6 +1,5 @@
 """ASE export operators: scene/selection export, collection export, and list helpers."""
 
-from abc import ABCMeta, abstractmethod
 from typing import Iterable, List, Optional, cast
 
 import bpy
@@ -62,10 +61,9 @@ def _get_unique_materials_from_selected_objects(context: Context) -> List[Materi
 # --- Source mixins: where list operators find their objects and settings --------------
 
 class ObjectsSource:
-    __metaclass__ = ABCMeta
+    """Mixin interface: subclasses implement _get_objects."""
 
     @staticmethod
-    @abstractmethod
     def _get_objects(context: Context) -> List[Object]:
         """Objects the operator works on."""
 
@@ -95,10 +93,9 @@ class MaterialsSource(ObjectsSource):
 
 
 class AseExportSource:
-    __metaclass__ = ABCMeta
+    """Mixin interface: subclasses implement _get_props."""
 
     @staticmethod
-    @abstractmethod
     def _get_props(context) -> AseExportMixin | None:
         pass
 
@@ -339,8 +336,6 @@ def _options_build(options: ASEBuildOptions, props: AseExportMixin, mesh_objects
 class POSTAL2_OT_ase_export(Operator, ExportHelper):
     bl_idname = 'postal2.ase_export'
     bl_label = 'Export ASE'
-    bl_space_type = 'PROPERTIES'
-    bl_region_type = 'WINDOW'
     bl_description = 'Export selected objects to ASE'
     filename_ext = '.ase'
     filter_glob: StringProperty(default="*.ase", options={'HIDDEN'}, maxlen=255)
@@ -414,8 +409,6 @@ class POSTAL2_OT_ase_export(Operator, ExportHelper):
 class POSTAL2_OT_ase_export_collection(Operator, ExportHelper, AseExportMixin):
     bl_idname = 'postal2.ase_export_collection'
     bl_label = 'Export collection to ASE'
-    bl_space_type = 'PROPERTIES'
-    bl_region_type = 'WINDOW'
     bl_description = 'Export collection to ASE'
     filename_ext = '.ase'
     filter_glob: StringProperty(default="*.ase", options={'HIDDEN'}, maxlen=255)

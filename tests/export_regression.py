@@ -52,6 +52,7 @@ def load_addon():
 
 def call_operator(idname: str, expect: str = 'FINISHED', **kwargs):
     category, name = idname.split('.')
+    datablocks_before = (len(bpy.data.meshes), len(bpy.data.objects))
     try:
         result = getattr(getattr(bpy.ops, category), name)(**kwargs)
     except RuntimeError as e:
@@ -62,6 +63,9 @@ def call_operator(idname: str, expect: str = 'FINISHED', **kwargs):
         return
     if expect not in result:
         raise RuntimeError(f'{idname} returned {result}, expected {expect}')
+    datablocks_after = (len(bpy.data.meshes), len(bpy.data.objects))
+    if datablocks_after != datablocks_before:
+        raise RuntimeError(f'{idname} leaked datablocks: meshes/objects {datablocks_before} -> {datablocks_after}')
 
 
 # --- Scene helpers -------------------------------------------------------------
