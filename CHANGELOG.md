@@ -2,6 +2,24 @@
 
 All notable changes to this extension. Versions follow [Semantic Versioning](https://semver.org/); the format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.7.0] - 2026-12-04
+
+### Added
+- **Textures and materials on import:** imported static meshes get node materials built from the game's materials, with their textures decoded from the packages (DXT1, DXT3, DXT5, P8 with palette and masking, RGBA8, G16).
+  - Shaders, Combiners, FinalBlends, TexScalers, ConstantColors, VertexColors and MaterialSwitches map to Blender nodes. Alpha clip and blend, two-sided materials and clamped textures are set up as in the game.
+  - Animated modifiers show their material unanimated, Cubemaps their first face, and procedural textures (such as water) their source texture.
+  - Texture packages are found inside the mesh package, next to it, and in the sibling `Textures`/`StaticMeshes`/`System`/`Animations` folders.
+  - New options: *Textures* (on) and *Pack Images* (on).
+  - Materials whose textures can't be found keep a preview colour, and the import warns. Re-importing fills them in later.
+- **POSTAL 2 Folder** in the add-on preferences, searched for texture packages when importing meshes from elsewhere.
+- **Texture package import** (`File > Import > POSTAL 2 Textures (.utx)`, the Image Editor's *Image* menu, drag and drop): textures as Blender images, with a name filter.
+- **DDS texture export** (`File > Export > POSTAL 2 Texture (.dds)`, or *Image > Export as POSTAL 2 Texture* in the Image Editor).
+  - Writes the DXT1/DXT3/DXT5 files PostEd imports, with a full mipmap chain built in linear light. PostEd keeps a DDS file's mipmaps as they are.
+  - *Auto* picks DXT1 for opaque and cut-out images and DXT5 for smooth alpha.
+  - Options: *Mipmaps*, *Power of Two* resizing, *Cut-out Threshold*, and *Selected Objects* to export every image their materials use.
+  - Checks for sizes, names and alpha. Notes say which PostEd import option to tick (Masked, Alpha Texture).
+  - Float images are converted to the 8-bit sRGB colours the texture needs.
+
 ## [0.6.0] - 2026-12-04
 
 ### Added

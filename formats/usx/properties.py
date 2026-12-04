@@ -68,6 +68,14 @@ class UsxImportMixin(TransformMixin):
     reuse_materials: BoolProperty(
         name='Reuse Materials', default=True,
         description='Use an existing Blender material with the same name instead of creating a new one')
+    import_textures: BoolProperty(
+        name='Textures', default=True,
+        description="Build node materials from the game's materials and textures (texture packages are "
+                    "searched next to the .usx, in its sibling Textures/StaticMeshes/System folders, and in "
+                    "the POSTAL 2 folder set in the add-on preferences)")
+    pack_images: BoolProperty(
+        name='Pack Images', default=True,
+        description='Pack the decoded textures into the .blend file, so they are saved with it')
     preview_colors: BoolProperty(
         name='Preview Colors', default=True,
         description='Give newly created materials a distinct viewport color, so material sections are '

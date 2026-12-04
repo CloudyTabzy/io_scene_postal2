@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "io_scene_postal2"
-version = "0.6.0"
+version = "0.7.0"
 name = "POSTAL 2 Import-Export"
 tagline = "Import and export POSTAL 2 (Unreal Engine 2) assets"
 maintainer = "CloudyTabzy"

@@ -40,7 +40,8 @@ def check(condition, message):
 
 
 def reset():
-    for datablocks in (bpy.data.objects, bpy.data.meshes, bpy.data.materials, bpy.data.collections):
+    for datablocks in (bpy.data.objects, bpy.data.meshes, bpy.data.materials, bpy.data.images,
+                       bpy.data.collections):
         for datablock in list(datablocks):
             datablocks.remove(datablock)
     bpy.context.view_layer.update()

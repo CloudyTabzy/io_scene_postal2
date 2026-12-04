@@ -5,8 +5,9 @@ Blender extension for getting assets in and out of **POSTAL 2** (Unreal Engine 2
 | | |
 |---|---|
 | Blender | 5.2 LTS (the only version tested) |
-| Import | Static meshes straight from POSTAL 2 packages: `File > Import > POSTAL 2 Static Meshes (.usx)` or drag and drop. Smoothing groups, up to 8 UV channels, vertex colors, material slots and `MCDCX_` collision hulls |
+| Import | Static meshes straight from POSTAL 2 packages: `File > Import > POSTAL 2 Static Meshes (.usx)` or drag and drop. Smoothing groups, up to 8 UV channels, vertex colors, `MCDCX_` collision hulls, and **textured node materials** built from the game's materials. Texture packages as images: `File > Import > POSTAL 2 Textures (.utx)` |
 | Export | ASE static meshes for PostEd: `File > Export > POSTAL 2 Static Mesh (.ase)`, plus a per-collection exporter, and a **Game Shading Preview** of how the game will shade them. `MCDCX_` collision objects parented under the exported objects come along automatically (*Advanced > Include Collision Children*). Smoothing groups are built so the game shades the mesh like Blender does (see below), and meshes imported from packages keep their original smoothing exactly |
+| Textures | DDS textures PostEd imports: `File > Export > POSTAL 2 Texture (.dds)`, or *Image > Export as POSTAL 2 Texture* in the Image Editor. DXT1/DXT3/DXT5 with a full mipmap chain |
 | License | GPL-3.0-or-later (see `LICENSE`) |
 
 ## Smoothing on Export
@@ -79,6 +80,58 @@ Exports are checked for things PostEd would get wrong. **Errors** cancel the exp
 | More than 32 smoothing groups meeting at one point; custom normals | Warning | See the smoothing sections above |
 | Vertex colours exported | Note | How POSTAL 2 shows them (see above) |
 
+## Textures and Materials on Import
+
+With *Materials & Colors > Textures* on (the default), the importer reads the materials each mesh uses and builds Blender node materials with their textures. Textures are decoded from the packages (DXT1, DXT3, DXT5, P8, RGBA8, G16) and packed into the .blend file (*Pack Images*).
+
+Texture packages are found the way the game finds them: in the mesh package itself (some packages carry their own textures), next to the `.usx`, and in the sibling `Textures`, `StaticMeshes`, `System` and `Animations` folders. When importing a copy from somewhere else, set the game folder under *Edit > Preferences > Add-ons > POSTAL 2 Import-Export > POSTAL 2 Folder*. Materials whose textures can't be found keep a preview colour, the import warns, and the next import fills them in.
+
+| Game material | In Blender |
+|---------------|------------|
+| Texture | Image Texture (clamped textures extend instead of repeating). *bMasked*: alpha clip; *bAlphaTexture*: alpha blend |
+| Shader | *Diffuse* → Base Color, *Opacity* → Alpha, *SelfIllumination* (and its mask) → Emission; *TwoSided* turns off backface culling. *OutputBlending*: Masked clips; Translucent and Brighten without *Opacity* are additive (see below); Normal blends with *Opacity*, otherwise keeps the Diffuse texture's own masking or alpha |
+| Combiner | Mix and Math nodes for its colour and alpha operations (*Mask*, *InvertMask*, *Modulate2X/4X* included) |
+| FinalBlend | Alpha blending; Translucent and Brighten are additive (see below); *AlphaTest* with *AlphaRef* (alpha clip); *TwoSided* |
+| TexScaler, TexCoordSource | Mapping and UV Map nodes |
+| ConstantColor, VertexColor | An RGB colour; the mesh's `Col` colour attribute |
+| MaterialSwitch | The material it currently shows |
+| TexPanner, TexRotator, TexOscillator, TexEnvMap | Their material, without the animation or environment mapping |
+| Cubemap | Its first face, unprojected |
+| Procedural textures (WetTexture and similar, drawn by the game at run time) | Their source texture |
+
+Additive blending (glows, light cones) has no exact Blender equivalent: it is approximated with alpha from the colour's brightness plus emission. The game lights and blends materials with its own renderer, so treat the result as a close, editable preview. Materials you created yourself are never changed: the importer only fills in materials it made.
+
+## Texture Packages (.utx)
+
+`File > Import > POSTAL 2 Textures (.utx)` (also in the Image Editor's *Image* menu, or drag and drop) imports the textures of a texture package as Blender images, for viewing, editing or re-exporting. *Textures* filters by name (`*` and `?` wildcards, comma-separated, matched against names and `Group.Name`).
+
+## DDS Textures for PostEd
+
+`File > Export > POSTAL 2 Texture (.dds)`, or *Image > Export as POSTAL 2 Texture* in the Image Editor, writes images as DDS files that PostEd's texture import accepts:
+
+- **DXT1, DXT3 or DXT5 only.** PostEd imports no other DDS format.
+  - *Auto* (default) picks DXT1 for opaque images and on/off (cut-out) alpha, DXT5 for smooth alpha.
+  - DXT3 keeps 16 sharp alpha levels.
+- **Mipmaps are stored in the file** (*Mipmaps*, on by default). PostEd keeps a DDS file's mipmaps as they are and never builds its own, so a file without them gives a texture that shimmers in the distance. Turn them off only for HUD and menu textures. They are averaged in linear light, and transparent pixels don't darken cut-out edges.
+- **Power-of-two sizes** (256, 512, 1024, …) in both directions. PostEd refuses other sizes. *Power of Two* can scale such images to the nearest, next or previous power of two; by default they are an error.
+- *Source > Selected Objects* exports every image the selected objects' materials use, each as `<image name>.dds` in the chosen folder.
+
+When importing the file in PostEd:
+- Tick **Masked** in the import dialog for cut-out textures. It can't be changed after import.
+- Tick **Alpha Texture** for smooth transparency.
+- PostEd names the texture after the file name, up to its first `.`, and assigns an imported mesh's materials **by name**. Name the image like the Blender material it belongs to, or the mesh won't find it.
+
+| Check | Severity |
+|-------|----------|
+| Size not a power of two (with *Power of Two: Keep*), image without pixels | Error |
+| Name with characters outside Latin-1, or not allowed in file names; two images that would write the same file | Error |
+| Name with a `.` (PostEd would cut it) | Warning |
+| DXT1 chosen for smooth alpha (it becomes a cut-out) | Warning |
+| Larger than 4096 (the largest stock texture) | Warning |
+| Image has alpha | Note: which import option to tick in PostEd |
+
+Errors cancel the export and write nothing.
+
 ## Changes
 
 See `CHANGELOG.md`. Versions follow [Semantic Versioning](https://semver.org/).
@@ -98,8 +151,13 @@ core/                  format-independent helpers
   traversal.py         depth-first object / collection-instance traversal
   materials.py         material helpers
 formats/               one subpackage per file format
-  ue2/                 plain-data package readers (no Blender): package container, StaticMesh
+  bcn.py               DXT1/DXT3/DXT5 encoder and decoder, uncompressed texture formats (numpy)
+  ue2/                 plain-data package readers (no Blender): package container, library (finds
+                       packages, resolves references), StaticMesh, texture, material graphs
   usx/                 .usx importer: importer (package data to Blender), properties, operators, menus
+  utx/                 Blender images and node materials from game materials; .utx import
+  dds/                 DDS export: writer (mips, PostEd rules, file), images (Blender pixels),
+                       operators, menus
   ase/                 model -> builder (Blender to model) -> writer (model to text),
                        smoothing (group assignment), game_shading (the game's normals),
                        preview (Game Shading Preview), validation (PostEd Check),
@@ -118,11 +176,13 @@ blender -b --factory-startup --python-exit-code 1 --python tests/smoke_test.py
 blender -b --factory-startup --python-exit-code 1 --python tests/smoothing_test.py
 blender -b --factory-startup --python-exit-code 1 --python tests/export_regression.py
 blender -b --factory-startup --python-exit-code 1 --python tests/import_test.py [-- --packages DIR]
+blender -b --factory-startup --python-exit-code 1 --python tests/texture_test.py [-- --packages DIR]
 ```
 
 - `smoke_test.py`: register/unregister cycles, Reload Scripts, and all UI draw paths.
 - `smoothing_test.py`: smoothing-group assignment on hand-built cases (vertex contacts, objects within the tolerance, more than 32 regions at a point, creases, stored masks, ASE values), and against Blender's own shading on real meshes: nothing Blender shows sharp may be smoothed in game, and smoothing may only be lost where one mask per face cannot express it. Also the game-normal rebuild, and the Game Shading Preview: exact results on cubes (flat, smooth, mirrored, custom export axes, inverted normals), collection instances, clearing, and that previews are never exported.
 - `import_test.py`: imports a synthetic package written by `tests/usx_fixture.py` with every option, then round-trips it through the ASE exporter. With `--packages DIR` (or `POSTAL2_PACKAGES`), it also imports every `.usx` in a folder of your own game files and checks winding, collision hulls, round-trip positions, and that the smoothing masks of sampled meshes survive import and export bit for bit. Game files never belong in this repository.
+- `texture_test.py`: decoder blocks with known values, encoder invariants and quality (cut-outs exact, flat colours, both DXT5 alpha modes), DDS files checked against a model of PostEd's DDS reader for every format and size, mip filtering, and the import of a synthetic texture and mesh package written by `tests/utx_fixture.py` (every material type, packages found through folders and the preferences, reuse). Also the DDS export, compared with Blender's own DDS reader. With `--packages DIR` (or `POSTAL2_TEXTURES`), it reads and decodes every texture in a folder of your own `.utx` files.
 - `export_regression.py`: exports nine fixed scenes and compares them **byte-for-byte** with `tests/golden/`. After an *intentional* output change, regenerate with `... export_regression.py -- --update` and review the diff before committing.
   It also runs checks: collision children, object-linked material slots, manual material order, the 16-bit size limits, and vertex colours landing on exactly the bytes Blender shows (every byte value, byte and float, corner and vertex domains), objects without colours don't shift the others, and the PostEd Check reports its errors and warnings (several at once). An export with errors writes no file.
 

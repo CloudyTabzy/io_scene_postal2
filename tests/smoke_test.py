@@ -55,6 +55,11 @@ def check_registration(addon):
         assert hasattr(bpy.types, 'POSTAL2_PT_game_shading_preview'), 'preview panel missing'
         assert hasattr(bpy.ops.postal2, 'ase_check'), 'check operator missing'
         assert hasattr(bpy.types, 'POSTAL2_PT_ase_check'), 'check panel missing'
+        assert hasattr(bpy.ops.postal2, 'utx_import'), 'texture import operator missing'
+        assert hasattr(bpy.types, 'POSTAL2_FH_utx'), 'UTX file handler missing'
+        assert hasattr(bpy.ops.postal2, 'dds_export'), 'DDS export operator missing'
+        prefs_cls = sys.modules[f'{PACKAGE}.settings'].POSTAL2_AP_preferences
+        assert prefs_cls.is_registered, 'add-on preferences missing'
         addon.unregister()
         assert not hasattr(bpy.types.Scene, 'postal2'), 'Scene.postal2 not removed'
         print(f'[PASS] register/unregister cycle {cycle}')
@@ -116,10 +121,27 @@ def check_draw(addon):
     usx_ops = sys.modules[f'{PACKAGE}.formats.usx.operators']
     for source in ('RAW', 'RENDER'):
         for transform_source in ('SCENE', 'CUSTOM'):
-            options = SimpleNamespace(geometry_source=source, import_collision=source == 'RAW',
+            options = SimpleNamespace(geometry_source=source, import_collision=source == 'RAW', import_textures=True,
                                       transform_source=transform_source, scale=1.0, forward_axis='X', up_axis='Z')
             usx_ops.POSTAL2_OT_usx_import.draw(FakeOperatorSelf(options), context)
     print('[PASS] draw: USX import operator')
+
+    utx_ops = sys.modules[f'{PACKAGE}.formats.utx.operators']
+    utx_ops.POSTAL2_OT_utx_import.draw(FakeOperatorSelf(), context)
+    dds_ops = sys.modules[f'{PACKAGE}.formats.dds.operators']
+    for source in ('IMAGE', 'SELECTED'):
+        for fmt in ('AUTO', 'DXT5'):
+            dds_ops.POSTAL2_OT_dds_export.draw(FakeOperatorSelf(SimpleNamespace(source=source, dxt_format=fmt)), context)
+    print('[PASS] draw: UTX import and DDS export operators')
+
+    for name in ('formats.utx.menus', 'formats.dds.menus'):
+        menus = sys.modules[f'{PACKAGE}.{name}']
+        for func in [getattr(menus, f) for f in dir(menus) if f.startswith('_menu_func')]:
+            func(FakeOperatorSelf(), SimpleNamespace(space_data=SimpleNamespace(image=None)))
+    prefs_self = SimpleNamespace(layout=FakeLayout())
+    settings.POSTAL2_AP_preferences.draw(prefs_self, context)
+    assert settings.game_folder_paths(context) == [], 'no game folder outside an installed add-on'
+    print('[PASS] draw: texture menus and add-on preferences')
 
     # The panel shows Solid mode's colour setting; its Attribute mode is the 'VERTEX' identifier.
     color_types = [i.identifier for i in bpy.types.View3DShading.bl_rna.properties['color_type'].enum_items]

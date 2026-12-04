@@ -7,6 +7,7 @@ from bpy.types import Context, Operator, OperatorFileListElement, UILayout
 from bpy_extras.io_utils import ImportHelper
 
 from ...core.transform import draw_transform_panel, get_unreal_to_blender_matrix, resolve_transform_settings
+from ...settings import game_folder_paths
 from ..ue2.package import PackageError
 from .importer import UsxImportOptions, import_packages
 from .properties import UsxImportMixin
@@ -14,7 +15,8 @@ from .properties import UsxImportMixin
 OPTION_NAMES = (
     'mesh_filter', 'create_collections', 'arrange_grid', 'geometry_source', 'use_smoothing_groups',
     'store_smoothing_masks', 'join_quads', 'import_normals', 'vertex_colors', 'material_naming',
-    'reuse_materials', 'preview_colors', 'import_collision', 'split_collision_hulls',
+    'reuse_materials', 'preview_colors', 'import_collision', 'split_collision_hulls', 'import_textures',
+    'pack_images',
 )
 
 
@@ -67,6 +69,10 @@ class POSTAL2_OT_usx_import(Operator, ImportHelper, UsxImportMixin):
 
         body = _panel(layout, 'postal2_usx_materials', 'Materials & Colors')
         if body:
+            body.prop(self, 'import_textures')
+            col = body.column()
+            col.enabled = self.import_textures
+            col.prop(self, 'pack_images')
             body.prop(self, 'material_naming')
             body.prop(self, 'reuse_materials')
             body.prop(self, 'preview_colors')
@@ -95,7 +101,8 @@ class POSTAL2_OT_usx_import(Operator, ImportHelper, UsxImportMixin):
         transform = resolve_transform_settings(self, context.scene)
         options = UsxImportOptions(
             **{name: getattr(self, name) for name in OPTION_NAMES},
-            matrix=get_unreal_to_blender_matrix(transform.scale, transform.forward_axis, transform.up_axis))
+            matrix=get_unreal_to_blender_matrix(transform.scale, transform.forward_axis, transform.up_axis),
+            texture_folders=tuple(game_folder_paths(context)))
 
         try:
             result = import_packages(context, paths, options)

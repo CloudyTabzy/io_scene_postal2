@@ -36,6 +36,7 @@ class RawTriangle:
 class MaterialSlot:
     path: str | None        # e.g. 'StuffSkins.Catnip' (package.group.name), None when empty
     enable_collision: bool = True
+    ref: int = 0            # the object reference in the mesh's package (export > 0, import < 0)
 
     @property
     def name(self) -> str | None:
@@ -76,6 +77,7 @@ def _parse_materials(prop, pkg: Package) -> list:
             if p.name == 'Material':
                 ref = Reader(p.data).index()
                 slot.path = pkg.object_path(ref) if ref else None
+                slot.ref = ref
             elif p.name == 'EnableCollision':
                 slot.enable_collision = p.bool_value
         slots.append(slot)

@@ -15,14 +15,22 @@ from mathutils import Matrix, Vector
 
 from ..ase.model import COLLISION_PREFIX
 from ..ase.smoothing import STORED_MASKS_ATTRIBUTE
+from ..ue2.library import PackageLibrary, game_folders
+from ..ue2.material import read_material
 from ..ue2.package import Export, Package, PackageError, load_package
 from ..ue2.staticmesh import STATIC_MESH_CLASS, MaterialSlot, StaticMesh, read_collision_polygons, read_static_mesh
+from ..utx.materials import build_material
 
 SMOOTHING_ATTRIBUTE = STORED_MASKS_ATTRIBUTE   # read back by the ASE exporter
 COLOR_ATTRIBUTE = 'Col'
 EMPTY_MATERIAL_NAME = 'None'     # same name the ASE exporter writes for an empty slot
 WHITE = (255, 255, 255, 255)
 QUAD_JOIN_ANGLE = math.radians(40.0)  # Blender's own Triangles to Quads default
+
+
+def uv_map_name(channel: int) -> str:
+    """Name of an imported UV channel (materials refer to them by these names)."""
+    return 'UVMap' if channel == 0 else f'UVMap{channel + 1}'
 
 
 @dataclass
@@ -41,6 +49,9 @@ class UsxImportOptions:
     preview_colors: bool = True
     import_collision: bool = True
     split_collision_hulls: bool = True
+    import_textures: bool = True
+    pack_images: bool = True
+    texture_folders: tuple = ()      # extra package folders (the POSTAL 2 folder from the preferences)
     matrix: Matrix = field(default_factory=lambda: Matrix.Identity(4))  # Unreal -> Blender
 
 
@@ -50,6 +61,7 @@ class UsxImportResult:
     collision_objects: list = field(default_factory=list)
     triangles: int = 0
     skipped_triangles: int = 0
+    textured_materials: int = 0
     warnings: list = field(default_factory=list)
 
 
@@ -189,7 +201,7 @@ def _build_mesh(name: str, data: _MeshData, materials: list, options: UsxImportO
     me.polygons.foreach_set('material_index', data.face_materials)
 
     for channel, uvs in enumerate(data.uv_layers):
-        layer = me.uv_layers.new(name='UVMap' if channel == 0 else f'UVMap{channel + 1}')
+        layer = me.uv_layers.new(name=uv_map_name(channel))
         layer.uv.foreach_set('vector', uvs)
 
     if _wants_colors(options.vertex_colors, data.loop_colors):
@@ -225,7 +237,24 @@ def _preview_color(name: str) -> tuple:
     return r, g, b, 1.0
 
 
-def _get_material(slot: MaterialSlot, options: UsxImportOptions, cache: dict) -> Material:
+UV_MAP_NAMES = [uv_map_name(channel) for channel in range(8)]
+
+
+class _TextureContext:
+    """Shared across one import: the package library, decoded images, and what was missing."""
+
+    def __init__(self, folders, options):
+        self.library = PackageLibrary(folders)
+        self.options = options
+        self.images = {}
+        self.missing = set()        # material/texture paths that could not be read
+        self.textured = 0
+
+    def add_package(self, pkg):
+        self.library._cache.setdefault(pkg.path.stem.lower(), pkg)
+
+
+def _get_material(slot: MaterialSlot, options: UsxImportOptions, cache: dict, pkg=None, textures=None) -> Material:
     if slot.path is None:
         name = EMPTY_MATERIAL_NAME
     else:
@@ -234,7 +263,8 @@ def _get_material(slot: MaterialSlot, options: UsxImportOptions, cache: dict) ->
     if material is not None:
         return material
     material = bpy.data.materials.get(name) if options.reuse_materials else None
-    if material is None:
+    created = material is None
+    if created:
         material = bpy.data.materials.new(name)
         material['postal2_path'] = slot.path or ''
         if options.preview_colors and slot.path is not None:
@@ -244,6 +274,17 @@ def _get_material(slot: MaterialSlot, options: UsxImportOptions, cache: dict) ->
                 bsdf = next((n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
                 if bsdf is not None:
                     bsdf.inputs[0].default_value = color  # Base Color
+    # Textures: for new materials, or for our own earlier untextured ones (never for user materials).
+    ours = created or material.get('postal2_path')
+    if (textures is not None and slot.path is not None and slot.ref and ours
+            and not material.get('postal2_textured')):
+        root = read_material(textures.library, pkg, slot.ref)
+        builder = build_material(material, root, UV_MAP_NAMES, options.pack_images, textures.images)
+        material['postal2_textured'] = not builder.missing    # retried on the next import if not
+        material['postal2_class'] = root.class_name if root is not None else ''
+        material['postal2_vertex_color'] = builder.uses_vertex_color
+        textures.missing.update(builder.missing)
+        textures.textured += 1
     cache[name] = material
     return material
 
@@ -357,9 +398,15 @@ def import_packages(context: Context, paths: list, options: UsxImportOptions) ->
     result = UsxImportResult()
     wanted = _mesh_filter(options.mesh_filter)
     material_cache, collection_cache = {}, {}
+    textures = None
+    if options.import_textures:
+        folders = [f for path in map(Path, paths) for f in game_folders(path)] + list(options.texture_folders)
+        textures = _TextureContext(folders, options)
 
     for path in map(Path, paths):
         pkg = load_package(path)
+        if textures is not None:
+            textures.add_package(pkg)
         for exp in pkg.exports_of_class(STATIC_MESH_CLASS):
             if not wanted(exp):
                 continue
@@ -375,9 +422,15 @@ def import_packages(context: Context, paths: list, options: UsxImportOptions) ->
                 source = 'RENDER'
             data = (_mesh_data_from_raw if source == 'RAW' else _mesh_data_from_render)(mesh, options.matrix)
             slots = mesh.materials or [MaterialSlot(None)]
-            materials = [_get_material(slot, options, material_cache) for slot in slots]
+            materials = [_get_material(slot, options, material_cache, pkg, textures) for slot in slots]
 
             me = _build_mesh(mesh.name, data, materials, options)
+            # A material reading vertex colours needs the colour layer, white where the mesh has none.
+            if (options.vertex_colors != 'NEVER' and COLOR_ATTRIBUTE not in me.color_attributes
+                    and any(m.get('postal2_vertex_color') for m in materials)):
+                attribute = me.color_attributes.new(COLOR_ATTRIBUTE, 'BYTE_COLOR', 'CORNER')
+                attribute.data.foreach_set('color_srgb', [1.0] * (4 * len(me.loops)))
+                me.color_attributes.active_color = attribute
             obj = bpy.data.objects.new(mesh.name, me)
             obj['postal2_package'] = path.name
             obj['postal2_path'] = mesh.path
@@ -396,6 +449,15 @@ def import_packages(context: Context, paths: list, options: UsxImportOptions) ->
                     _build_collision_objects(pkg, mesh, obj, collection, options, result)
                 except PackageError as e:
                     result.warnings.append(f'{exp.path}: collision not imported: {e}')
+
+    if textures is not None:
+        result.textured_materials = textures.textured
+        missing_packages = sorted(textures.library.missing)
+        if textures.missing:
+            note = f' (packages not found: {", ".join(missing_packages[:6])})' if missing_packages else ''
+            result.warnings.append(f'{len(textures.missing)} material(s) or texture(s) could not be read and show a '
+                                   f'preview colour{note}. If the packages are elsewhere, set the POSTAL 2 folder in '
+                                   f'the add-on preferences')
 
     if options.arrange_grid:
         _arrange_in_grid(result.objects)
