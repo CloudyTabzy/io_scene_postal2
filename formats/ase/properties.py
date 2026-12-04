@@ -51,7 +51,7 @@ def get_vertex_color_attributes_from_objects(objects: Iterable[Object]) -> Set[s
     items = set()
     for obj in filter(lambda x: x.type == 'MESH', objects):
         assert isinstance(obj.data, Mesh)
-        for layer in filter(lambda x: x.domain == 'CORNER', obj.data.color_attributes):
+        for layer in filter(lambda x: x.domain in ('CORNER', 'POINT'), obj.data.color_attributes):
             items.add(layer.name)
     return items
 

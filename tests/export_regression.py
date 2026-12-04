@@ -291,8 +291,192 @@ def fail_non_latin1_material(path):
     call_operator(OP_EXPORT, expect='CANCELLED', filepath=str(path))
 
 
+def fail_invalid_material_names(path):
+    obj = make_mesh_object('SM_Cube', cube)
+    obj.data.materials.append(material('Walls\\Brick'))     # PostEd would keep only 'Brick'
+    select_only([obj])
+    call_operator(OP_EXPORT, expect='CANCELLED', filepath=str(path))
+
+
 FAILURE_CASES = {
     'non_latin1_material': fail_non_latin1_material,
+    'invalid_material_names': fail_invalid_material_names,
+}
+
+
+# --- Checks: assertions on behaviour (no golden files) ----------------------------------
+
+def validation_module():
+    return sys.modules[f'{MODULE_NAME}.formats.ase.validation']
+
+
+def run_check(objects):
+    select_only(objects)
+    call_operator('postal2.ase_check')
+    return validation_module().last_check
+
+
+def export_and_parse(objects, path):
+    """Export, then read what PostEd would store: per loop-corner colour bytes and face count."""
+    select_only(objects)
+    call_operator(OP_EXPORT, filepath=str(path))
+    lines = path.read_text(encoding='latin-1').splitlines()
+    cverts = [tuple(min(255, max(0, math.floor(float(x) * 255.0))) for x in line.split()[2:5])
+              for line in lines if line.strip().startswith('*MESH_VERTCOL ')]
+    cfaces = [tuple(int(x) for x in line.split()[2:5]) for line in lines if line.strip().startswith('*MESH_CFACE ')]
+    verts = [tuple(float(x) for x in line.split()[2:5]) for line in lines if line.strip().startswith('*MESH_VERTEX ')]
+    faces = [tuple(int(x) for x in line.split()[3:8:2]) for line in lines if line.strip().startswith('*MESH_FACE ')]
+    return cverts, cfaces, verts, faces
+
+
+def blender_bytes(mesh, name):
+    """Per loop (r, g, b, a) bytes Blender shows for a colour attribute (vertex domain expanded)."""
+    attribute = mesh.color_attributes[name]
+    values = [tuple(min(255, max(0, math.floor(c * 255.0 + 0.5))) for c in d.color_srgb) for d in attribute.data]
+    if attribute.domain == 'POINT':
+        return [values[loop.vertex_index] for loop in mesh.loops]
+    return values
+
+
+def check_vertex_colors_exact(tmp):
+    """Every byte value, byte and float attributes, corner and vertex domains: PostEd stores exactly what
+    Blender shows (0.4.0 wrote linear values, so (40, 75, 135) came out as (5, 17, 61))."""
+    problems = []
+    obj = make_mesh_object('SM_Grid', lambda bm: bmesh.ops.create_grid(bm, x_segments=16, y_segments=16, size=2.0))
+    obj.data.materials.append(material('M_Grid'))
+    colors = obj.data.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
+    obj.data.color_attributes.active_color = colors
+    for i, item in enumerate(colors.data):
+        r, g, b = i % 256, (i * 7 + 3) % 256, (i * 13 + 5) % 256
+        item.color_srgb = (r / 255.0, g / 255.0, b / 255.0, r / 255.0)
+    cverts, *_ = export_and_parse([obj], tmp / 'bytes.ase')
+    expected = [c[:3] for c in blender_bytes(obj.data, 'Col')]
+    if cverts != expected:
+        problems.append(f'byte corner colours differ at {sum(a != b for a, b in zip(cverts, expected))} corners')
+    if len({c[0] for c in expected}) != 256:
+        problems.append('test does not cover all 256 byte values')
+
+    float_obj = make_mesh_object('SM_Float', cube)
+    float_obj.data.materials.append(material('M_Grid'))
+    point = float_obj.data.color_attributes.new('Paint', 'FLOAT_COLOR', 'POINT')
+    float_obj.data.color_attributes.active_color = point
+    for i, item in enumerate(point.data):
+        item.color_srgb = (i / 7.0, 1.0 - i / 7.0, 0.5, 1.0)
+    point.data[0].color = (1.5, -0.2, 0.3, 1.0)     # out of range: clamped, with a warning
+    cverts, *_ = export_and_parse([float_obj], tmp / 'float.ase')
+    expected = [c[:3] for c in blender_bytes(float_obj.data, 'Paint')]
+    if cverts != expected:
+        problems.append('float vertex-domain colours not exported exactly')
+    result = validation_module().last_check
+    if not any('clamped' in w for w in result.warnings):
+        problems.append(f'no clamping warning: {result.warnings}')
+    return problems
+
+
+def check_mixed_vertex_colors(tmp):
+    """One object without colours must not shift the colours of the others (and gets white)."""
+    problems = []
+    plain = make_mesh_object('SM_Plain', lambda bm: cube(bm, matrix=Matrix.Translation((-10.0, 0.0, 0.0))))
+    painted = make_mesh_object('SM_Painted', lambda bm: cube(bm, matrix=Matrix.Translation((10.0, 0.0, 0.0))))
+    for obj in (plain, painted):
+        obj.data.materials.append(material('M_Box'))
+    colors = painted.data.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
+    painted.data.color_attributes.active_color = colors
+    for i, item in enumerate(colors.data):
+        item.color_srgb = ((i * 9 % 256) / 255.0, (i * 5 % 256) / 255.0, 0.25, (i * 9 % 256) / 255.0)
+    cverts, cfaces, verts, faces = export_and_parse([plain, painted], tmp / 'mixed.ase')
+    expected = [c[:3] for c in blender_bytes(painted.data, 'Col')]
+    if len(cverts) != len(plain.data.loops) + len(painted.data.loops) or len(cfaces) != len(faces):
+        problems.append(f'colour list sizes: {len(cverts)} CVERTs, {len(cfaces)} CFACEs for {len(faces)} faces')
+        return problems
+    # ASE x = -Blender x, so the painted cube (Blender x = +10) has negative ASE x.
+    painted_faces = [i for i, f in enumerate(faces) if verts[f[0]][0] < 0.0]
+    offset = min(min(cfaces[i]) for i in painted_faces)
+    for i, face in enumerate(cfaces):
+        for index in face:
+            got = cverts[index]
+            want = expected[index - offset] if i in painted_faces else (255, 255, 255)
+            if got != want:
+                problems.append(f'face {i}: colour {got}, expected {want}')
+                return problems
+    result = validation_module().last_check
+    if not any('SM_Plain' in w and 'white' in w for w in result.warnings):
+        problems.append(f'no warning about the object without colours: {result.warnings}')
+    return problems
+
+
+def check_vertex_color_alpha(tmp):
+    """Alpha painted separately from red is lost in PostEd: warned. Exporting colours adds the
+    note on how POSTAL 2 shows them."""
+    obj = make_mesh_object('SM_Alpha', cube)
+    obj.data.materials.append(material('M_Box'))
+    colors = obj.data.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
+    obj.data.color_attributes.active_color = colors
+    for item in colors.data:
+        item.color_srgb = (0.2, 0.4, 0.6, 0.5)
+    result = run_check([obj])
+    problems = []
+    if not any('alpha' in w and 'red' in w for w in result.warnings):
+        problems.append(f'no alpha warning: {result.warnings}')
+    if not any('VertexColor' in n for n in result.notes):
+        problems.append(f'no note on VertexColor materials: {result.notes}')
+    return problems
+
+
+def check_material_names(tmp):
+    """Names PostEd can't match: errors block, warnings explain. All listed in one check."""
+    problems = []
+    names = ['Brick.001', 'Josh-textures.Sign01', 'Walls\\Brick', 'Say "hi"', 'M_Good']
+    objects = []
+    for i, name in enumerate(names):
+        obj = make_mesh_object(f'SM_{i}', lambda bm, i=i: cube(bm, matrix=Matrix.Translation((4.0 * i, 0.0, 0.0))))
+        obj.data.materials.append(material(name))
+        objects.append(obj)
+    result = run_check(objects)
+    for name, severity in (('Walls\\Brick', 'errors'), ('Say "hi"', 'errors'),
+                           ('Brick.001', 'warnings'), ('Josh-textures.Sign01', 'warnings')):
+        if not any(f"'{name}'" in text for text in getattr(result, severity)):
+            problems.append(f'{name}: expected in {severity}')
+    if any("'M_Good'" in text for text in result.errors + result.warnings):
+        problems.append('M_Good flagged')
+    if len(result.errors) != 2:
+        problems.append(f'expected 2 errors, got {result.errors}')
+    return problems
+
+
+def check_errors_collected(tmp):
+    """Several blocking problems are all listed (not just the first), and nothing is written."""
+    problems = []
+    obj = make_mesh_object('SM_Slots', cube)
+    obj.data.materials.append(None)                                  # empty slot
+    obj.data.polygons[0].material_index = 3                          # slot that doesn't exist
+    hull = make_mesh_object('MCDCX_Concave', lambda bm: bmesh.ops.create_monkey(bm), uv=False)
+    result = run_check([obj, hull])
+    for needle in ('empty', 'do not exist', 'not manifold'):
+        if not any(needle in e for e in result.errors):
+            problems.append(f'missing error "{needle}": {result.errors}')
+    path = tmp / 'blocked.ase'
+    select_only([obj, hull])
+    call_operator(OP_EXPORT, expect='CANCELLED', filepath=str(path))
+    if path.exists():
+        problems.append('export with errors still wrote a file')
+    return problems
+
+
+def check_clean_scene(tmp):
+    obj = make_mesh_object('SM_Cube', cube)
+    obj.data.materials.append(material('M_Wall'))
+    result = run_check([obj])
+    return [] if result.ok and not result.warnings else [f'clean cube reported {result.errors + result.warnings}']
+
+
+CHECKS = {
+    'vertex_colors_exact': check_vertex_colors_exact,
+    'mixed_vertex_colors': check_mixed_vertex_colors,
+    'vertex_color_alpha': check_vertex_color_alpha,
+    'material_names': check_material_names,
+    'errors_collected': check_errors_collected,
+    'clean_scene': check_clean_scene,
 }
 
 
@@ -347,9 +531,18 @@ def main():
                     print(f'[FAIL] {name}: export was cancelled but still wrote {out.name}')
                 else:
                     print(f'[PASS] {name} (cancelled as expected)')
+            for name, check in CHECKS.items():
+                reset_scene()
+                problems = check(Path(tmp))
+                if problems:
+                    failures.append(name)
+                    print(f'[FAIL] {name}: ' + '; '.join(problems))
+                else:
+                    print(f'[PASS] {name} (check)')
     if failures:
         raise SystemExit(f'Export regression failed: {", ".join(failures)}')
-    print(f'Export regression OK ({len(names)} cases' + ('' if args.cases else f' + {len(FAILURE_CASES)} failure cases') + ')')
+    print(f'Export regression OK ({len(names)} cases' + ('' if args.cases else
+          f' + {len(FAILURE_CASES)} failure cases + {len(CHECKS)} checks') + ')')
 
 
 main()

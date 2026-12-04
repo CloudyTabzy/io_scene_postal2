@@ -74,7 +74,8 @@ def parse_ase(path):
     for line in Path(path).read_text(encoding='latin-1').splitlines():
         line = line.strip()
         if line.startswith('*NODE_NAME'):
-            node = nodes.setdefault(line.split('"')[1], {'verts': [], 'faces': [], 'tverts': [], 'tfaces': []})
+            node = nodes.setdefault(line.split('"')[1], {'verts': [], 'faces': [], 'tverts': [], 'tfaces': [],
+                                                          'cverts': [], 'cfaces': []})
             channel = 0
         elif line.startswith('*MESH_MAPPINGCHANNEL'):
             channel += 1
@@ -88,6 +89,11 @@ def parse_ase(path):
             node['tverts'].append(tuple(float(x) for x in line.split()[2:4]))
         elif line.startswith('*MESH_TFACE ') and channel == 0:
             node['tfaces'].append(tuple(int(x) for x in line.split()[2:5]))
+        elif line.startswith('*MESH_VERTCOL '):
+            # What PostEd stores: floor(value * 255), clamped.
+            node['cverts'].append(tuple(min(255, max(0, math.floor(float(x) * 255.0))) for x in line.split()[2:5]))
+        elif line.startswith('*MESH_CFACE '):
+            node['cfaces'].append(tuple(int(x) for x in line.split()[2:5]))
     return nodes
 
 
@@ -315,6 +321,10 @@ def test_round_trip(path, expected):
                            for u, v in (render['tverts'][i] for i in face))
     check(exported_uvs == stored_uvs, 'round-trip UVs (after the editor V flip)')
     check([mtl for _, _, mtl in render['faces']] == expected['cube_materials'], 'round-trip material ids')
+    stored_colors = Counter(usx_fixture.color(t, k)[:3] for t in range(len(tris)) for k in range(3))
+    exported_colors = Counter(render['cverts'][i] for face in render['cfaces'] for i in face)
+    check(len(render['cfaces']) == len(render['faces']) and exported_colors == stored_colors,
+          'round-trip vertex colours byte-exact (what PostEd stores)')
     exported_masks = [m for _, m, _ in render['faces']]
     check(exported_masks == expected['cube_masks'], f'round-trip smoothing masks exact: {exported_masks}')
     for name in ('MCDCX_SM_TestBox_01', 'MCDCX_SM_TestBox_02'):

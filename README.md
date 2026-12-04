@@ -51,6 +51,32 @@ Tips:
 - **Custom normals** (Weighted Normal modifier, normal transfer for hair or faces) are ignored by PostEd. The exporter warns.
 - **Static meshes only:** character (skeletal) meshes use a different format, which this add-on doesn't export yet.
 
+## Vertex Colors
+
+Paint them in Blender as usual. Face-corner or vertex colour attributes, byte or float, all work (the active attribute, or the one picked under *Vertex Colors > Explicit*). The exporter writes them so that PostEd stores **exactly the bytes Blender shows**. Objects without a colour attribute are exported white, and the other objects keep their own colours.
+
+How POSTAL 2 uses them:
+- They show only through a material that uses a **VertexColor** material. For example, a *Combiner* with *Mask* = VertexColor and *AlphaBlend_With_Mask* blends two textures, and a *Shader* with *Opacity* = VertexColor fades a texture out. The static mesh's *UseVertexColor* flag does nothing in the game.
+- Those materials work from the colour's **alpha**, and PostEd **replaces alpha with the red channel**. So paint blend and opacity amounts in **red**. Alpha painted in Blender is lost (the exporter warns).
+
+## PostEd Check
+
+Exports are checked for things PostEd would get wrong. **Errors** cancel the export and nothing is written. **Warnings** and **notes** are reported, and the export goes ahead. To check without exporting, use 3D View sidebar (`N`) > **POSTAL 2** > *PostEd Check* > **Check Selection**. The panel also lists the results of the last export.
+
+| Check | Severity | Why |
+|-------|----------|-----|
+| Material name with a backslash or a double quote | Error | PostEd keeps only the part after the last backslash; a quote breaks the line it reads |
+| Material name with characters outside Latin-1 | Error | PostEd reads Latin-1 text |
+| Empty material slot, or faces using a slot that doesn't exist | Error | Faces would get the wrong material |
+| `MCDCX_` collision mesh not closed, or not convex | Error | Collision hulls must be closed and convex |
+| Material name with a Blender duplicate suffix (`Brick.001`) or a package path (`Package.Name`) | Warning | PostEd matches the bare material name only, so it finds none. Rename the material, or map it under *Materials > Manual* |
+| Objects without materials | Warning | Their faces get no material |
+| Some objects without the exported colour attribute | Warning | Exported white |
+| Vertex alpha that differs from red | Warning | PostEd replaces alpha with red |
+| Float colours outside 0–1 | Warning | Clamped |
+| More than 32 smoothing groups meeting at one point; custom normals | Warning | See the smoothing sections above |
+| Vertex colours exported | Note | How POSTAL 2 shows them (see above) |
+
 ## Changes
 
 See `CHANGELOG.md`. Versions follow [Semantic Versioning](https://semver.org/).
@@ -74,7 +100,8 @@ formats/               one subpackage per file format
   usx/                 .usx importer: importer (package data to Blender), properties, operators, menus
   ase/                 model -> builder (Blender to model) -> writer (model to text),
                        smoothing (group assignment), game_shading (the game's normals),
-                       preview (Game Shading Preview), plus properties, operators, ui, menus
+                       preview (Game Shading Preview), validation (PostEd Check),
+                       plus properties, operators, ui, menus
 tests/                 background-Blender tests (excluded from builds)
 ```
 
@@ -95,6 +122,7 @@ blender -b --factory-startup --python-exit-code 1 --python tests/import_test.py 
 - `smoothing_test.py`: smoothing-group assignment on hand-built cases (vertex contacts, objects within the tolerance, more than 32 regions at a point, creases, stored masks, ASE values), and against Blender's own shading on real meshes: nothing Blender shows sharp may be smoothed in game, and smoothing may only be lost where one mask per face cannot express it. Also the game-normal rebuild, and the Game Shading Preview: exact results on cubes (flat, smooth, mirrored, custom export axes, inverted normals), collection instances, clearing, and that previews are never exported.
 - `import_test.py`: imports a synthetic package written by `tests/usx_fixture.py` with every option, then round-trips it through the ASE exporter. With `--packages DIR` (or `POSTAL2_PACKAGES`), it also imports every `.usx` in a folder of your own game files and checks winding, collision hulls, round-trip positions, and that the smoothing masks of sampled meshes survive import and export bit for bit. Game files never belong in this repository.
 - `export_regression.py`: exports nine fixed scenes and compares them **byte-for-byte** with `tests/golden/`. After an *intentional* output change, regenerate with `... export_regression.py -- --update` and review the diff before committing.
+  It also runs checks: vertex colours land on exactly the bytes Blender shows (every byte value, byte and float, corner and vertex domains), objects without colours don't shift the others, and the PostEd Check reports its errors and warnings (several at once). An export with errors writes no file.
 
 Build an installable zip:
 

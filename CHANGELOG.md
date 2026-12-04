@@ -2,6 +2,21 @@
 
 All notable changes to this extension. Versions follow [Semantic Versioning](https://semver.org/); the format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.5.0] - 2026-12-04
+
+### Added
+- **PostEd Check:** exports are checked for problems PostEd would have. Errors cancel the export and write nothing, warnings and notes are reported, and every problem is listed at once instead of stopping at the first. **Check Selection** (3D View sidebar > POSTAL 2 > PostEd Check) runs the same checks without exporting; the panel also shows the last export's results.
+- Material name checks:
+  - errors for names with a backslash, a double quote, or characters outside Latin-1;
+  - warnings for Blender duplicate suffixes (`Brick.001`) and package paths (`Package.Name`), which PostEd can't match.
+- Vertex colour checks: warnings when alpha differs from red (PostEd replaces alpha with red), when float colours are clamped, and when some objects have no colour attribute. A note explains how POSTAL 2 shows vertex colours (through VertexColor materials, by alpha = red).
+- Vertex colours from vertex-domain and float colour attributes are exported (face-corner byte colours only before).
+
+### Fixed
+- **Vertex colours came out much darker in PostEd:** they were written as Blender's linear values. They are now written so PostEd stores exactly the bytes Blender shows; for example, (40, 75, 135) had become (5, 17, 61).
+- Exporting objects with and without vertex colours together shifted colours onto the wrong faces, and could point PostEd past the end of the colour list. Objects without colours are now exported white.
+- Empty material slots, faces using missing slots, and bad collision hulls no longer stop at the first problem: all of them are reported together.
+
 ## [0.4.0] - 2026-12-04
 
 ### Added

@@ -192,7 +192,8 @@ def build_preview(context: Context, options: ASEBuildOptions, dfs_objects, hide_
     if render is None or not render.faces:
         raise PreviewError('Nothing to preview: the selection has no render faces')
 
-    result = PreviewResult(warnings=list(ase.warnings))
+    # Errors would block an export but don't change the shading: report them, preview anyway.
+    result = PreviewResult(warnings=[f'Export would be blocked: {e}' for e in ase.errors] + list(ase.warnings))
     positions = [tuple(v) for v in render.vertices]
     normals = game_corner_normals(positions, [(f.a, f.b, f.c) for f in render.faces],
                                   [f.smoothing for f in render.faces])

@@ -15,9 +15,11 @@ from ...core.materials import get_unique_materials
 from ...core.transform import resolve_transform_settings
 from ...core.traversal import dfs_collection_objects, dfs_objects_recursive
 from .builder import ASEBuildError, ASEBuildOptions, build_ase
+from . import validation
 from .preview import PreviewError, build_preview, clear_preview, is_preview, preview_objects
 from .properties import AseExportMixin, MaterialMappingMixin, VertexColorMixin, get_vertex_color_attributes_from_objects
-from .ui import draw_advanced_panel, draw_materials_panel, draw_transform_panel, draw_vertex_colors_panel
+from .ui import draw_advanced_panel, draw_check_result, draw_materials_panel, draw_transform_panel, draw_vertex_colors_panel
+from .validation import CheckResult
 from .writer import ASEWriteError, write_ase
 
 EXPORT_SPACE_ITEMS = (
@@ -317,11 +319,32 @@ def _apply_material_mapping(materials: list[Material], material_mapping_mixin: M
     return ordered_materials + unordered_materials
 
 
+def _check_result(ase, objects) -> CheckResult:
+    """The build's findings as a CheckResult, remembered for the sidebar panel."""
+    result = CheckResult(list(ase.errors), list(ase.warnings), list(ase.notes), [x.name for x in objects])
+    validation.last_check = result
+    return result
+
+
 def _report_build_notes(operator: Operator, ase):
     for warning in ase.warnings:
         operator.report({'WARNING'}, warning)
+    for note in ase.notes:
+        operator.report({'INFO'}, note)
     if ase.smoothing_stored_objects:
         operator.report({'INFO'}, f'Exact smoothing kept from import on {ase.smoothing_stored_objects} object(s)')
+
+
+def _blocked(operator: Operator, ase, objects) -> bool:
+    """Errors block the export: report them all and write nothing."""
+    _check_result(ase, objects)
+    if not ase.errors:
+        return False
+    for error in ase.errors:
+        operator.report({'ERROR'}, error)
+    operator.report({'ERROR'}, f'Export cancelled: {len(ase.errors)} problem(s) PostEd would not handle '
+                               f'(listed in the sidebar: POSTAL 2 > PostEd Check)')
+    return True
 
 
 def _options_build(options: ASEBuildOptions, props: AseExportMixin, mesh_objects: Iterable[Object]):
@@ -403,6 +426,8 @@ class POSTAL2_OT_ase_export(Operator, ExportHelper):
             assert context.selected_objects is not None
             dfs_objects = dfs_objects_recursive(context.selected_objects)
             ase = build_ase(context, options, dfs_objects)
+            if _blocked(self, ase, context.selected_objects):
+                return {'CANCELLED'}
 
             # Calculate some statistics about the ASE file to display in the console.
             object_count = len(ase.geometry_objects)
@@ -469,6 +494,8 @@ class POSTAL2_OT_ase_export_collection(Operator, ExportHelper, AseExportMixin):
         except ASEBuildError as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
+        if _blocked(self, ase, mesh_objects):
+            return {'CANCELLED'}
 
         try:
             write_ase(self.filepath, ase)
@@ -480,6 +507,52 @@ class POSTAL2_OT_ase_export_collection(Operator, ExportHelper, AseExportMixin):
             return {'CANCELLED'}
 
         _report_build_notes(self, ase)
+        return {'FINISHED'}
+
+
+class POSTAL2_OT_ase_check(Operator):
+    bl_idname = 'postal2.ase_check'
+    bl_label = 'Check for PostEd'
+    bl_description = ('Check the selected objects for problems PostEd would have with the exported ASE, using the '
+                      'scene export settings. Writes no file. Errors would block the export')
+    bl_options = {'REGISTER'}
+
+    @classmethod
+    def poll(cls, context):
+        selected = [x for x in (context.selected_objects or []) if not is_preview(x)]
+        if not any(x.type == 'MESH' or (x.type == 'EMPTY' and x.instance_collection is not None) for x in selected):
+            cls.poll_message_set('Select the meshes to check')
+            return False
+        return True
+
+    def execute(self, context):
+        selected = [x for x in context.selected_objects if not is_preview(x)]
+        pg = cast(AseExportMixin, context.scene.postal2.ase_export)
+        options = ASEBuildOptions()
+        _options_build(options, pg, [x for x in selected if x.type == 'MESH'])
+        try:
+            ase = build_ase(context, options, dfs_objects_recursive(selected))
+            result = _check_result(ase, selected)
+        except ASEBuildError as e:
+            result = CheckResult(errors=[str(e)], objects=[x.name for x in selected])
+            validation.last_check = result
+        # Errors are reported as warnings here: a check that finds problems has still done its job.
+        for text in result.errors:
+            self.report({'WARNING'}, f'Error: {text}')
+        for text in result.warnings:
+            self.report({'WARNING'}, text)
+        self.report({'INFO'}, result.summary())
+        return {'FINISHED'}
+
+    def invoke(self, context, event):
+        self.execute(context)
+        result = validation.last_check
+
+        def draw(menu, _context):
+            draw_check_result(menu.layout, result, 80)
+
+        icon = 'CANCEL' if result.errors else ('ERROR' if result.warnings else 'CHECKMARK')
+        context.window_manager.popup_menu(draw, title=result.summary(), icon=icon)
         return {'FINISHED'}
 
 
@@ -569,6 +642,7 @@ classes = (
     POSTAL2_OT_ase_scene_vertex_color_attributes_populate,
     POSTAL2_OT_ase_collection_vertex_color_attributes_populate,
 
+    POSTAL2_OT_ase_check,
     POSTAL2_OT_game_shading_preview,
     POSTAL2_OT_game_shading_preview_clear,
 )

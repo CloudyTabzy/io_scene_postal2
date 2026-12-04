@@ -65,7 +65,7 @@ class ASEGeometryObject:
         self.faces: list[ASEFace] = []
         self.texture_vertex_faces: list[tuple[int, int, int]] = []
         self.face_normals: list[ASEFaceNormal] = []
-        self.vertex_colors: list[tuple[float, float, float]] = []
+        self.vertex_colors: list[tuple[int, int, int]] = []    # sRGB bytes per loop
         self.vertex_offset: int = 0
         self.texture_vertex_offset: int = 0
         self.sources: list[ASESource] = []
@@ -80,5 +80,7 @@ class ASEScene:
     def __init__(self):
         self.materials: List[str] = []
         self.geometry_objects: List[ASEGeometryObject] = []
+        self.errors: List[str] = []     # block the export (see validation.py)
         self.warnings: List[str] = []
+        self.notes: List[str] = []
         self.smoothing_stored_objects: int = 0   # objects exported with their stored masks

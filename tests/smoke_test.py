@@ -53,6 +53,8 @@ def check_registration(addon):
         assert hasattr(bpy.ops.postal2, 'game_shading_preview'), 'preview operator missing'
         assert hasattr(bpy.ops.postal2, 'game_shading_preview_clear'), 'preview clear operator missing'
         assert hasattr(bpy.types, 'POSTAL2_PT_game_shading_preview'), 'preview panel missing'
+        assert hasattr(bpy.ops.postal2, 'ase_check'), 'check operator missing'
+        assert hasattr(bpy.types, 'POSTAL2_PT_ase_check'), 'check panel missing'
         addon.unregister()
         assert not hasattr(bpy.types.Scene, 'postal2'), 'Scene.postal2 not removed'
         print(f'[PASS] register/unregister cycle {cycle}')
@@ -119,6 +121,16 @@ def check_draw(addon):
     ase_ui.POSTAL2_PT_game_shading_preview.draw(PanelSelf(), context)
     assert 'FINISHED' in bpy.ops.postal2.game_shading_preview_clear()
     print('[PASS] draw: game shading preview panel (with and without a preview)')
+
+    validation = sys.modules[f'{PACKAGE}.formats.ase.validation']
+    validation.last_check = None
+    ase_ui.POSTAL2_PT_ase_check.draw(PanelSelf(), context)
+    assert 'FINISHED' in bpy.ops.postal2.ase_check()
+    assert validation.last_check is not None
+    ase_ui.POSTAL2_PT_ase_check.draw(PanelSelf(), context)
+    validation.last_check = validation.CheckResult(['an error ' * 12], ['a warning'], ['a note'], ['Cube'])
+    ase_ui.POSTAL2_PT_ase_check.draw(PanelSelf(), context)
+    print('[PASS] draw: PostEd check panel (no result, clean result, errors/warnings/notes)')
     addon.unregister()
 
 

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Iterable, TextIO
 
 from .model import ASEScene
+from .validation import byte_to_ase
 
 
 class RawText(str):
@@ -245,7 +246,9 @@ class ASEWriter(object):
                 mesh_node.push_child('MESH_NUMCVERTEX').push_datum(len(geometry_object.vertex_colors))
                 cvert_list = mesh_node.push_child('MESH_CVERTLIST')
                 for i, vertex_color in enumerate(geometry_object.vertex_colors):
-                    cvert_list.push_child('MESH_VERTCOL').push_datum(i).push_data(vertex_color)
+                    # Bytes -> values PostEd floors back to exactly these bytes (see validation.byte_to_ase).
+                    cvert_list.push_child('MESH_VERTCOL').push_datum(i).push_data(
+                        tuple(byte_to_ase(b) for b in vertex_color))
                 mesh_node.push_child('MESH_NUMCVFACES').push_datum(len(geometry_object.texture_vertex_faces))
                 texture_faces_node = mesh_node.push_child('MESH_CFACELIST')
                 for texture_face_index, texture_face in enumerate(geometry_object.texture_vertex_faces):

@@ -12,6 +12,7 @@ from ...core.transform import get_coordinate_system_transform
 from ...core.traversal import DfsObject
 from .model import ASEScene, ASEGeometryObject, ASEFace, ASEFaceNormal, ASEVertexNormal, ASEUVLayer, ASESource, PREVIEW_SOURCE_PROPERTY, RENDER_NODE_NAME, is_collision_name
 from .smoothing import GROUP_COUNT, STORED_MASKS_ATTRIBUTE, SmoothingMesh, assign_smoothing
+from .validation import check_material_name, srgb_to_byte
 
 # Largest concave dihedral angle accepted on MCDCX_ collision hulls.
 COLLISION_CONVEX_TOLERANCE = math.radians(1.0)
@@ -76,8 +77,63 @@ def _smoothing_mesh(mesh_data: Mesh, positions, use_stored_masks: bool) -> Smoot
                          sharp_edges, stored)
 
 
+def _corner_color_bytes(mesh_data: Mesh, name: str):
+    """(colours, clamped): per loop (r, g, b, a) bytes of a colour attribute as Blender shows them
+    (sRGB), and how many channel values lay outside 0..1. (None, 0) if the mesh has no such
+    attribute. Face-corner and vertex domains, byte and float colours."""
+    attribute = mesh_data.color_attributes.get(name) if name else None
+    if attribute is None or attribute.domain not in ('CORNER', 'POINT'):
+        return None, 0
+    values = [0.0] * (4 * len(attribute.data))
+    attribute.data.foreach_get('color_srgb', values)
+    clamped = sum(1 for v in values if v < 0.0 or v > 1.0)
+    per_element = [tuple(srgb_to_byte(v) for v in values[i:i + 4]) for i in range(0, len(values), 4)]
+    if attribute.domain == 'CORNER':
+        return per_element, clamped
+    vertex_of_loop = [0] * len(mesh_data.loops)
+    mesh_data.loops.foreach_get('vertex_index', vertex_of_loop)
+    return [per_element[v] for v in vertex_of_loop], clamped
+
+
+class _ColorReport:
+    """Collects what the vertex colours of one export need to warn about."""
+
+    def __init__(self):
+        self.missing = []       # objects exported white: no colour attribute
+        self.alpha_lost = []    # objects whose alpha differs from red somewhere
+        self.clamped = {}       # object -> channel values outside 0..1
+        self.painted = False    # some exported colour is not white
+
+    def add(self, name, colors, clamped):
+        if any(c[3] != c[0] for c in colors):
+            self.alpha_lost.append(name)
+        if clamped:
+            self.clamped[name] = clamped
+        if not self.painted and any(c[:3] != (255, 255, 255) for c in colors):
+            self.painted = True
+
+    def report(self, ase: ASEScene):
+        if self.missing and (self.painted or self.alpha_lost or self.clamped):
+            ase.warnings.append(f'No vertex colour attribute to export on {_names(self.missing)}: exported white')
+        if self.alpha_lost:
+            ase.warnings.append(f'Vertex alpha differs from red on {_names(self.alpha_lost)}: PostEd sets alpha to the '
+                                f'red channel, so painted alpha is lost. Paint blend and opacity amounts in red')
+        for name, count in self.clamped.items():
+            ase.warnings.append(f'\'{name}\': {count} vertex colour values outside 0..1 were clamped')
+        if self.painted:
+            ase.notes.append('Vertex colours exported. In POSTAL 2 they show only through a material that uses a '
+                             'VertexColor material (e.g. a Combiner mask or a Shader opacity), which reads alpha, '
+                             'i.e. the red channel')
+
+
+def _names(names, limit=4):
+    shown = ', '.join(f'\'{n}\'' for n in names[:limit])
+    return shown + (f' and {len(names) - limit} more' if len(names) > limit else '')
+
+
 def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[DfsObject]) -> ASEScene:
     ase = ASEScene()
+    color_report = _ColorReport()
     if options.materials is None:
         ase.materials = []
     else:
@@ -141,13 +197,14 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
                 try:
                     bm.from_mesh(obj.data)
                     bm.normal_update()
-                    for edge in bm.edges:
-                        if not edge.is_manifold:
-                            raise ASEBuildError(f'Collision mesh \'{obj.name}\' is not manifold')
-                        # Tolerance instead of BMEdge.is_convex, which also fails nearly flat edges
-                        # (float noise on coplanar triangles); the game's own hulls need this.
-                        if edge.calc_face_angle_signed(0.0) < -COLLISION_CONVEX_TOLERANCE:
-                            raise ASEBuildError(f'Collision mesh \'{obj.name}\' is not convex')
+                    if not all(edge.is_manifold for edge in bm.edges):
+                        ase.errors.append(f'Collision mesh \'{obj.name}\' is not manifold (closed): '
+                                          f'MCDCX_ hulls must be closed')
+                    # Tolerance instead of BMEdge.is_convex, which also fails nearly flat edges
+                    # (float noise on coplanar triangles); the game's own hulls need this.
+                    elif any(edge.calc_face_angle_signed(0.0) < -COLLISION_CONVEX_TOLERANCE for edge in bm.edges):
+                        ase.errors.append(f'Collision mesh \'{obj.name}\' is not convex: split it into convex '
+                                          f'MCDCX_ hulls')
                 finally:
                     bm.free()
 
@@ -189,7 +246,10 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
             if not geometry_object.is_collision:
                 for mesh_material_index, material in enumerate(obj.data.materials): # TODO: this needs to use the evaluated object, doesn't it?
                     if material is None:
-                        raise ASEBuildError(f'Material slot {mesh_material_index + 1} for mesh \'{obj.name}\' cannot be empty')
+                        ase.errors.append(f'Material slot {mesh_material_index + 1} of \'{obj.name}\' is empty: '
+                                          f'assign a material or remove the slot')
+                        material_indices.append(0)
+                        continue
                     material_indices.append(ase.materials.index(material.name))
 
             if len(material_indices) == 0:
@@ -224,15 +284,12 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
             # Gather the list of unique material indices in the loop triangles.
             face_material_indices = {loop_triangle.material_index for loop_triangle in mesh_data.loop_triangles}
 
-            # Make sure that each material index is within the bounds of the material indices list.
-            for material_index in face_material_indices:
-                if material_index >= len(material_indices):
-                    raise ASEBuildError(f'Material index {material_index} for mesh \'{obj.name}\' is out of bounds.\n'
-                                        f'This means that one or more faces are assigned to a material slot that does '
-                                        f'not exist.\n'
-                                        f'The referenced material indices in the faces are: {sorted(list(face_material_indices))}.\n'
-                                        f'Either add enough materials to the object or assign faces to existing material slots.'
-                                        )
+            # Make sure that each material index is within the bounds of the material indices list
+            # (collision faces carry no material).
+            missing_slots = sorted(i for i in face_material_indices if i >= len(material_indices))
+            if missing_slots and not geometry_object.is_collision:
+                ase.errors.append(f'Faces of \'{obj.name}\' use material slot(s) {[i + 1 for i in missing_slots]} that '
+                                  f'do not exist: add materials or reassign those faces')
 
             del face_material_indices
 
@@ -242,7 +299,8 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
                 face.a, face.b, face.c = map(lambda j: geometry_object.vertex_offset + mesh_data.loops[loop_triangle.loops[j]].vertex_index, loop_triangle_index_order)
                 geometry_object.face_sources.append((source_index, triangle_index))
                 if not geometry_object.is_collision:
-                    face.material_index = material_indices[loop_triangle.material_index]
+                    slot = loop_triangle.material_index
+                    face.material_index = material_indices[slot] if slot < len(material_indices) else material_indices[0]
                     face_triangles.append((smoothing_mesh_index, triangle_index))
                 geometry_object.faces.append(face)
 
@@ -283,7 +341,9 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
                         tuple(map(lambda l: geometry_object.texture_vertex_offset + loop_triangle.loops[l], loop_triangle_index_order))
                     )
 
-                # Vertex Colors
+                # Vertex Colors: one (r, g, b) byte triple per loop, exactly as Blender shows them
+                # (sRGB). Objects without the attribute get white, so every CFACE index stays valid
+                # and later objects keep their own colours.
                 if options.should_export_vertex_colors and options.has_vertex_colors:
                     match options.vertex_color_mode:
                         case 'ACTIVE':
@@ -292,16 +352,13 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
                             color_attribute_name = options.vertex_color_attribute
                         case _:
                             raise ASEBuildError('Invalid vertex color mode')
-
-                    color_attribute = mesh_data.color_attributes.get(color_attribute_name, None)
-
-                    if color_attribute is not None:
-                        # Make sure that the selected color attribute is on the CORNER domain.
-                        if color_attribute.domain != 'CORNER':
-                            raise ASEBuildError(f'Color attribute \'{color_attribute.name}\' for object \'{obj.name}\' must have domain of \'CORNER\' (found  \'{color_attribute.domain}\')')
-
-                        for color in map(lambda x: x.color, color_attribute.data):
-                            geometry_object.vertex_colors.append(tuple(color[0:3]))
+                    colors, clamped = _corner_color_bytes(mesh_data, color_attribute_name)
+                    if colors is None:
+                        colors = [(255, 255, 255, 255)] * len(mesh_data.loops)
+                        color_report.missing.append(obj.name)
+                    else:
+                        color_report.add(obj.name, colors, clamped)
+                    geometry_object.vertex_colors.extend(color[:3] for color in colors)
 
             # Update data offsets for next iteration
             geometry_object.texture_vertex_offset += len(mesh_data.loops)
@@ -334,6 +391,13 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
             ase.materials[i] = material_mapping_items[index][1]
         except ValueError:
             pass
+
+    # Checks on the final names (after the mapping) and on the vertex colours.
+    for name in dict.fromkeys(ase.materials):
+        errors, warnings = check_material_name(name)
+        ase.errors.extend(errors)
+        ase.warnings.extend(warnings)
+    color_report.report(ase)
 
     context.window_manager.progress_end()
 
