@@ -32,7 +32,7 @@ STORED_MASKS_ATTRIBUTE = 'postal2_smoothing'
 @dataclass
 class SmoothingMesh:
     """One exported object, in export space."""
-    polygons: list                      # vertex indices per polygon
+    polygons: list                      # vertex indices per face (the exporter passes loop triangles)
     positions: list                     # (x, y, z) per vertex, as exported
     flat: list                          # per polygon: flat shaded
     sharp_edges: set                    # (a, b) vertex pairs with a < b

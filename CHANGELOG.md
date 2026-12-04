@@ -2,6 +2,15 @@
 
 All notable changes to this extension. Versions follow [Semantic Versioning](https://semver.org/); the format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.3.1] - 2026-12-04
+
+### Fixed
+- Near the tip of a crease (a sharp edge ending inside a smooth surface), far fewer faces lose their smoothing in game: smoothing groups are now assigned per triangle, the way the game reads them, instead of per polygon. On a test model with sharp edges by angle, the triangle pairs losing smoothing dropped from 257 to 43, and every remaining one is unavoidable.
+- A smooth face whose edges are all sharp keeps one group across its triangles, so a bent quad shades closer to Blender's single averaged normal.
+
+### Added
+- README section "What to Expect in Game": measured differences between Blender and in-game shading, with modeling tips.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

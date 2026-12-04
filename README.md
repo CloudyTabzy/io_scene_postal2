@@ -14,9 +14,33 @@ Blender extension for getting assets in and out of **POSTAL 2** (Unreal Engine 2
 PostEd ignores normals in the ASE file. The game rebuilds them from each face's smoothing groups: a corner is averaged with every triangle of the mesh that touches it **at the same position** (within 0.008 units) and shares a smoothing group, whether or not the two are connected by an edge. Blender smooths across smooth edges only. The exporter bridges the two:
 
 - **Auto** (default): meshes imported with this add-on carry their original smoothing masks (face attribute `postal2_smoothing`). While those masks still match the mesh's sharp edges and flat faces, they are written unchanged, so an import/export round trip is exact. Otherwise it falls back to Sharp Edges.
-- **Sharp Edges**: groups are computed from sharp edges and flat faces. Smooth regions that touch anywhere (even at one vertex, or in another exported object) get different groups. A crease that ends inside a smooth surface gives the faces along it two groups, so it stays sharp. When more than 32 groups would meet at one point, the regions whose surfaces face the most similar way share a group, and the operator warns.
+- **Sharp Edges**: groups are computed per triangle (as the game reads them) from sharp edges and flat faces. Smooth regions that touch anywhere (even at one vertex, or in another exported object) get different groups. A crease that ends inside a smooth surface gives the faces along it two groups, so it stays sharp. When more than 32 groups would meet at one point, the regions whose surfaces face the most similar way share a group, and the operator warns.
 
-Several groups on one face are written as a quoted list (`*MESH_SMOOTHING "1,5"`), the only form in which PostEd keeps more than the first group. A face without groups gets an empty value. Known limits: at the tip of a crease, one face cannot be both smooth and sharp toward the same neighbour. Custom normals are ignored by PostEd (the exporter warns). The game also averages face normals without Blender's angle weighting.
+Several groups on one face are written as a quoted list (`*MESH_SMOOTHING "1,5"`), the only form in which PostEd keeps more than the first group. A face without groups gets an empty value.
+
+### What to Expect in Game
+
+Your usual workflow works: **Shade Auto Smooth** (the *Smooth by Angle* modifier, e.g. at 45°), **Shade Smooth by Angle**, marked sharp edges and flat faces. Keep *Data: Evaluated* (the default) so modifiers apply. The game smooths the same faces together as Blender does, except right at the tip of a crease: one face can't be smooth and sharp toward the same neighbour there.
+
+The normals themselves can still differ a little. The game averages one normal per triangle with equal weight, while Blender weights by corner angle and shades a whole quad with one normal. Smoothing groups can't change that. Measured by rebuilding the game's normals from exported files (Auto Smooth 45°):
+
+| Asset | Faces smoothed together | Normal difference vs Blender (mean / 95% of corners / max) |
+|-------|-------------------------|------------------------------------------------------------|
+| Hair cards, single- or double-sided | identical | 0.5° / 1.1° / 1.3° |
+| Cylinder | identical | 1.3° / 2.5° / 2.5° |
+| Bevelled box | identical | 3.5° / 5.4° / 5.4° |
+| Subdivided organic mesh (Suzanne + Subdivision) | identical except 0.6% of corners (crease tips) | 1.8° / 5.0° / 30° |
+| Low-poly organic mesh (Suzanne) | identical except 1.6% of corners (crease tips) | 4.6° / 12.9° / 40° |
+| Same, with a Triangulate modifier last | identical except 2.6% of corners (crease tips) | 2.3° / 6.1° / 14° |
+
+Tips:
+- **Preview with a Triangulate modifier** as the last modifier. Blender then shades the triangles the game gets, which is the biggest help on low-poly models.
+- **Avoid strongly bent quads**, especially ones surrounded by sharp edges: the game shades their two triangles separately. The 40° outliers above are such quads.
+- **Keep triangle sizes even around smooth vertices** on hard-surface models. A long thin bevel triangle counts as much as a big face triangle. Support loops, or sharp edges at the bevel borders, help.
+- **One surface, one mesh:** parts that should shade as one surface must be one mesh with merged vertices. Separate objects and loose parts shade separately, as they do in Blender.
+- **Double-sided faces** made by duplicating and flipping are fine: front and back get separate groups.
+- **Custom normals** (Weighted Normal modifier, normal transfer for hair or faces) are ignored by PostEd. The exporter warns.
+- **Static meshes only:** character (skeletal) meshes use a different format, which this add-on doesn't export yet.
 
 ## Changes
 

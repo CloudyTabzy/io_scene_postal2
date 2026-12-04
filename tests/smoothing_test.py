@@ -196,24 +196,24 @@ def test_stored():
     check(len(set(r.masks[1][:8])) == 1 and r.masks[1][0] != r.masks[0][0], f'second mesh remapped: {r.masks[1][:8]}')
 
 
-def blender_oracle(label, obj, expect_split=False):
-    """Compare the exported masks with Blender's own shading. Loops of one vertex with equal corner
-    normals lie in one smoothing fan. The game smooths two faces at a shared vertex when their masks
-    share a bit, so: different fans must never share (added smoothing); the same fan should share,
-    and may only fail where it is impossible: the two faces share another vertex at which Blender
-    shades them apart (the tip of a crease), and one mask per face cannot satisfy both vertices."""
+def blender_oracle(label, obj, expect_split=False, max_lost=None):
+    """Compare the exported masks (one per loop triangle, as written to the ASE) with Blender's own
+    shading. Loops of one vertex with equal corner normals lie in one smoothing fan. The game
+    smooths two triangles at a shared vertex when their masks share a bit, so: different fans must
+    never share (added smoothing); the same fan should share, and may only fail where it is
+    impossible: the two triangles share another vertex at which Blender shades them apart (the tip
+    of a crease), and one mask per triangle cannot satisfy both vertices."""
     builder = importlib.import_module(f'{REPO.name}.formats.ase.builder')
     me = obj.data
     mesh = builder._smoothing_mesh(me, [tuple(v.co) for v in me.vertices], False)
     r = assign([mesh])
     masks = r.masks[0]
-    corner = {}                       # (face, vertex) -> Blender corner normal
+    corner = {}                       # (triangle, vertex) -> Blender corner normal
     at_vertex = {}
-    for poly in me.polygons:
-        for li in poly.loop_indices:
-            v = me.loops[li].vertex_index
-            corner[poly.index, v] = tuple(me.corner_normals[li].vector)
-            at_vertex.setdefault(v, []).append(poly.index)
+    for t, lt in enumerate(me.loop_triangles):
+        for v, li in zip(lt.vertices, lt.loops):
+            corner[t, v] = tuple(me.corner_normals[li].vector)
+            at_vertex.setdefault(v, []).append(t)
 
     def same_fan(a, b, v):
         return max(abs(p - q) for p, q in zip(corner[a, v], corner[b, v])) < 1e-4
@@ -227,11 +227,13 @@ def blender_oracle(label, obj, expect_split=False):
                     added += 1
                 elif same_fan(a, b, v) and not share and not (mesh.flat[a] or mesh.flat[b]):
                     lost += 1
-                    others = (set(me.polygons[a].vertices) & set(me.polygons[b].vertices)) - {v}
+                    others = (set(mesh.polygons[a]) & set(mesh.polygons[b])) - {v}
                     avoidable += not any(not same_fan(a, b, w) for w in others)
-    check(added == 0 and avoidable == 0 and (r.split_regions > 0) == expect_split,
+    check(added == 0 and avoidable == 0 and (r.split_regions > 0) == expect_split
+          and (max_lost is None or lost <= max_lost),
           f'{label}: added {added}, lost {lost} (avoidable {avoidable}), '
           f'split regions {r.split_regions}, unresolved {r.unresolved_conflicts}')
+    return lost
 
 
 def test_blender_shading():
@@ -253,9 +255,11 @@ def test_blender_shading():
 
     bpy.ops.mesh.primitive_monkey_add()
     monkey = bpy.context.active_object
-    for degrees in (30, 60):
+    # Upper bounds on lost pairs (all unavoidable, at crease tips) catch regressions. Assigning
+    # groups per triangle rather than per polygon lost 257 pairs instead of 43 at 30 degrees.
+    for degrees, max_lost in ((30, 43), (60, 59)):
         mark_sharp(monkey, degrees)
-        blender_oracle(f'Suzanne, sharp above {degrees} deg', monkey, expect_split=True)
+        blender_oracle(f'Suzanne, sharp above {degrees} deg', monkey, expect_split=True, max_lost=max_lost)
 
     # Wavy grid with a crease that ends inside the surface. Asymmetric, so the fans on the two
     # sides of the crease never have equal normals (which would fool the oracle).
@@ -272,7 +276,7 @@ def test_blender_shading():
         edge.smooth = not (abs(x0) < 1e-4 and abs(x1) < 1e-4 and min(y0, y1) >= -1.0 - 1e-4)
     bm.to_mesh(grid.data)
     bm.free()
-    blender_oracle('grid with a crease ending inside', grid, expect_split=True)
+    blender_oracle('grid with a crease ending inside', grid, expect_split=True, max_lost=1)
 
     bpy.ops.mesh.primitive_cylinder_add(vertices=24)
     cylinder_obj = bpy.context.active_object

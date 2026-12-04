@@ -39,9 +39,17 @@ class ASEBuildOptions(object):
 
 
 def _smoothing_mesh(mesh_data: Mesh, positions, use_stored_masks: bool) -> SmoothingMesh:
-    """Smoothing input for one exported object (positions in export space)."""
-    polygons = [tuple(polygon.vertices) for polygon in mesh_data.polygons]
-    smooth = [False] * len(polygons)
+    """Smoothing input for one exported object (positions in export space), one entry per loop
+    triangle in loop-triangle order. The game reads smoothing per triangle, so near the tip of a
+    crease a triangle that doesn't touch the crease's far end can stay smooth."""
+    mesh_data.calc_loop_triangles()
+    count = len(mesh_data.loop_triangles)
+    corners = [0] * (3 * count)
+    mesh_data.loop_triangles.foreach_get('vertices', corners)
+    tri_polygon = [0] * count
+    mesh_data.loop_triangles.foreach_get('polygon_index', tri_polygon)
+    triangles = [tuple(corners[3 * i:3 * i + 3]) for i in range(count)]
+    smooth = [False] * len(mesh_data.polygons)
     mesh_data.polygons.foreach_get('use_smooth', smooth)
 
     sharp_edges = set()
@@ -60,11 +68,12 @@ def _smoothing_mesh(mesh_data: Mesh, positions, use_stored_masks: bool) -> Smoot
     if use_stored_masks:
         attribute = mesh_data.attributes.get(STORED_MASKS_ATTRIBUTE)
         if attribute is not None and attribute.domain == 'FACE' and attribute.data_type == 'INT':
-            values = [0] * len(polygons)
+            values = [0] * len(mesh_data.polygons)
             attribute.data.foreach_get('value', values)
-            stored = [v & 0xFFFFFFFF for v in values]
+            stored = [values[p] & 0xFFFFFFFF for p in tri_polygon]
 
-    return SmoothingMesh(polygons, [tuple(p) for p in positions], [not s for s in smooth], sharp_edges, stored)
+    return SmoothingMesh(triangles, [tuple(p) for p in positions], [not smooth[p] for p in tri_polygon],
+                         sharp_edges, stored)
 
 
 def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[DfsObject]) -> ASEScene:
@@ -116,7 +125,7 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
 
         geometry_object.uv_layers = [ASEUVLayer() for _ in range(max_uv_layers)]
         smoothing_meshes = []   # one SmoothingMesh per exported object of this geometry object
-        face_polygons = []      # per render face: (smoothing mesh index, polygon index)
+        face_triangles = []     # per render face: (smoothing mesh index, loop triangle index)
 
         for dfs_object in geometry_object_info.dfs_objects:
             obj = dfs_object.obj
@@ -221,12 +230,12 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
             del face_material_indices
 
             # Faces (smoothing masks are filled in after all objects; collision faces stay 0)
-            for _, loop_triangle in enumerate(mesh_data.loop_triangles):
+            for triangle_index, loop_triangle in enumerate(mesh_data.loop_triangles):
                 face = ASEFace()
                 face.a, face.b, face.c = map(lambda j: geometry_object.vertex_offset + mesh_data.loops[loop_triangle.loops[j]].vertex_index, loop_triangle_index_order)
                 if not geometry_object.is_collision:
                     face.material_index = material_indices[loop_triangle.material_index]
-                    face_polygons.append((smoothing_mesh_index, loop_triangle.polygon_index))
+                    face_triangles.append((smoothing_mesh_index, triangle_index))
                 geometry_object.faces.append(face)
 
             if not geometry_object.is_collision:
@@ -298,8 +307,8 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
 
         if smoothing_meshes:
             smoothing = assign_smoothing(smoothing_meshes)
-            for face, (mesh_index, polygon_index) in zip(geometry_object.faces, face_polygons):
-                face.smoothing = smoothing.masks[mesh_index][polygon_index]
+            for face, (mesh_index, triangle_index) in zip(geometry_object.faces, face_triangles):
+                face.smoothing = smoothing.masks[mesh_index][triangle_index]
             ase.smoothing_stored_objects += sum(smoothing.used_stored)
             if smoothing.unresolved_conflicts:
                 ase.warnings.append(f'More than {GROUP_COUNT} smoothing groups meet in one place: '
