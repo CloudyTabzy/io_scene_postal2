@@ -313,6 +313,13 @@ def _apply_material_mapping(materials: list[Material], material_mapping_mixin: M
     return ordered_materials + unordered_materials
 
 
+def _report_build_notes(operator: Operator, ase):
+    for warning in ase.warnings:
+        operator.report({'WARNING'}, warning)
+    if ase.smoothing_stored_objects:
+        operator.report({'INFO'}, f'Exact smoothing kept from import on {ase.smoothing_stored_objects} object(s)')
+
+
 def _options_build(options: ASEBuildOptions, props: AseExportMixin, mesh_objects: Iterable[Object]):
     options.object_eval_state = props.object_eval_state
     options.should_export_vertex_colors = props.should_export_vertex_colors
@@ -321,6 +328,7 @@ def _options_build(options: ASEBuildOptions, props: AseExportMixin, mesh_objects
     options.vertex_color_attribute = props.vertex_color_attribute
     options.should_invert_normals = props.should_invert_normals
     options.scct_versus_mcdcx_flip = props.scct_versus_mcdcx_flip
+    options.smoothing_source = props.smoothing_source
 
     transform_source = resolve_transform_settings(props, bpy.context.scene)
     options.scale = transform_source.scale
@@ -399,6 +407,7 @@ class POSTAL2_OT_ase_export(Operator, ExportHelper):
             vertex_count = sum(len(x.vertices) for x in ase.geometry_objects)
 
             write_ase(self.filepath, ase)
+            _report_build_notes(self, ase)
             self.report({'INFO'}, f'ASE exported successfully ({object_count} objects, {material_count} materials, {face_count} faces, {vertex_count} vertices)')
             return {'FINISHED'}
         except (ASEBuildError, ASEWriteError) as e:
@@ -466,6 +475,7 @@ class POSTAL2_OT_ase_export_collection(Operator, ExportHelper, AseExportMixin):
             self.report({'ERROR'}, 'POSTAL 2 ASE export: ' + str(e))
             return {'CANCELLED'}
 
+        _report_build_notes(self, ase)
         return {'FINISHED'}
 
 

@@ -83,6 +83,7 @@ def draw_advanced_panel(layout: UILayout, props):
         advanced_panel.use_property_split = True
         advanced_panel.use_property_decorate = False
         advanced_panel.prop(props, 'object_eval_state')
+        advanced_panel.prop(props, 'smoothing_source')
 
         fixes_header, fixes_panel = advanced_panel.panel('Fixes', default_closed=True)
         fixes_header.label(text='Fixes')

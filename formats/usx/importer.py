@@ -14,10 +14,11 @@ from bpy.types import Collection, Context, Material, Object
 from mathutils import Matrix, Vector
 
 from ..ase.model import COLLISION_PREFIX
+from ..ase.smoothing import STORED_MASKS_ATTRIBUTE
 from ..ue2.package import Export, Package, PackageError, load_package
 from ..ue2.staticmesh import STATIC_MESH_CLASS, MaterialSlot, StaticMesh, read_collision_polygons, read_static_mesh
 
-SMOOTHING_ATTRIBUTE = 'postal2_smoothing'
+SMOOTHING_ATTRIBUTE = STORED_MASKS_ATTRIBUTE   # read back by the ASE exporter
 COLOR_ATTRIBUTE = 'Col'
 EMPTY_MATERIAL_NAME = 'None'     # same name the ASE exporter writes for an empty slot
 WHITE = (255, 255, 255, 255)

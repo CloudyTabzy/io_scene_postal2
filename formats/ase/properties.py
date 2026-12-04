@@ -17,6 +17,13 @@ VERTEX_COLOR_MODE_ITEMS = (
     ('EXPLICIT', 'Explicit', 'Use the vertex color attribute specified below'),
 )
 
+SMOOTHING_SOURCE_ITEMS = (
+    ('AUTO', 'Auto',
+     'Use the smoothing masks stored by the POSTAL 2 importer when they still match the mesh (exact '
+     'round trip); otherwise compute smoothing groups from sharp edges and flat faces'),
+    ('SHARP_EDGES', 'Sharp Edges', 'Always compute smoothing groups from sharp edges and flat faces'),
+)
+
 OBJECT_EVAL_STATE_ITEMS = (
     ('EVALUATED', 'Evaluated', 'Use data from fully evaluated object'),
     ('ORIGINAL', 'Original', 'Use data from original object with no modifiers applied'),
@@ -67,6 +74,7 @@ class VertexColorMixin:
 
 class AseExportMixin(TransformMixin, MaterialMappingMixin, VertexColorMixin):
     object_eval_state: EnumProperty(items=OBJECT_EVAL_STATE_ITEMS, name='Data', default='EVALUATED')
+    smoothing_source: EnumProperty(items=SMOOTHING_SOURCE_ITEMS, name='Smoothing', default='AUTO')
     should_invert_normals: BoolProperty(name='Invert Normals', default=False, description='Invert the normals of the exported geometry. This should be used if the software you are exporting to uses a different winding order than Blender')
     scct_versus_mcdcx_flip: BoolProperty(name='SCCT MCDCX Flip', default=False, description='Flip X and Y axes for MCDCX collision meshes only (for Splinter Cell: Chaos Theory Versus compatibility)')
 

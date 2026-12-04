@@ -7,8 +7,28 @@ from typing import Iterable, TextIO
 from .model import ASEScene
 
 
+class RawText(str):
+    """Written verbatim (no quotes)."""
+
+
 # Type alias for datum.
-type Datum = str | int | float | dict[str, Datum]
+type Datum = str | int | float | dict[str, Datum] | RawText
+
+# Value of *MESH_SMOOTHING for a faceted face. PostEd reads an unquoted value up to the first space,
+# tab, CR, LF or comma, so an empty value followed by a tab means "no group" (what 3ds Max writes).
+# A "0" would instead be read as group 32.
+FACETED_SMOOTHING = RawText('\t')
+
+
+def smoothing_datum(mask: int) -> Datum:
+    """Mask bit n is group n + 1 (1..32). One group is written as a number; several as a quoted
+    list, the only form in which PostEd keeps more than the first group."""
+    if mask == 0:
+        return FACETED_SMOOTHING
+    if not 0 < mask <= 0xFFFFFFFF:
+        raise ValueError(f'smoothing mask {mask:#x} is not a 32-bit mask')
+    groups = [bit + 1 for bit in range(32) if mask >> bit & 1]
+    return groups[0] if len(groups) == 1 else ','.join(map(str, groups))
 
 
 class ASEFile(object):
@@ -92,7 +112,9 @@ class ASEWriter(object):
         self.indent = 0
 
     def write_datum(self, datum: Datum):
-        if type(datum) is str:
+        if type(datum) is RawText:
+            self.fp.write(datum)
+        elif type(datum) is str:
             self.fp.write(f'"{datum}"')
         elif type(datum) is int:
             self.fp.write(str(datum))
@@ -184,7 +206,7 @@ class ASEWriter(object):
             for face_index, face in enumerate(geometry_object.faces):
                 face_node = faces_node.push_child('MESH_FACE')
                 face_node.push_datum({str(face_index): {'A': face.a, 'B': face.b, 'C': face.c, 'AB': 0, 'BC': 0, 'CA': 0}})
-                face_node.push_sub_command('MESH_SMOOTHING').push_datum(face.smoothing)
+                face_node.push_sub_command('MESH_SMOOTHING').push_datum(smoothing_datum(face.smoothing))
                 face_node.push_sub_command('MESH_MTLID').push_datum(face.material_index)
 
             # Texture Coordinates

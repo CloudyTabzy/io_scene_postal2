@@ -81,11 +81,8 @@ def parse_ase(path):
         elif line.startswith('*MESH_VERTEX '):
             node['verts'].append(tuple(float(x) for x in line.split()[2:5]))
         elif line.startswith('*MESH_FACE '):
-            m = re.search(r'A: (\d+) B: (\d+) C: (\d+).*\*MESH_SMOOTHING (\S*) \*MESH_MTLID (\d+)', line)
-            groups = [int(g) for g in m.group(4).split(',') if g]
-            mask = 0
-            for g in groups:
-                mask |= 1 << ((g - 1) & 31)
+            m = re.search(r'A: (\d+) B: (\d+) C: (\d+).*\*MESH_SMOOTHING ([^*]*)\*MESH_MTLID (\d+)', line)
+            mask = editor_smoothing_mask(m.group(4))
             node['faces'].append(((int(m.group(1)), int(m.group(2)), int(m.group(3))), mask, int(m.group(5))))
         elif line.startswith('*MESH_TVERT ') and channel == 0:
             node['tverts'].append(tuple(float(x) for x in line.split()[2:4]))
@@ -110,19 +107,76 @@ def positions_match(exported, original, tolerance=1e-3):
     return worst <= tolerance, worst
 
 
-def smoothing_mismatches(faces_a, masks_a, masks_b):
-    """Edges whose 'smoothed together' state differs between two mask lists (same faces)."""
-    edge_faces = {}
-    for i, face in enumerate(faces_a):
-        for k in range(3):
-            edge_faces.setdefault(frozenset((face[k], face[(k + 1) % 3])), []).append(i)
-    bad = 0
-    for faces in edge_faces.values():
-        for i, a in enumerate(faces):
-            for b in faces[i + 1:]:
-                if (masks_a[a] & masks_a[b] != 0) != (masks_b[a] & masks_b[b] != 0):
-                    bad += 1
-    return bad
+def editor_smoothing_mask(value: str) -> int:
+    """Emulate PostEd reading '*MESH_SMOOTHING <value>'. A quoted value runs to the closing quote;
+    an unquoted one ends at the first space, tab, CR, LF or comma. The result is split on commas:
+    each piece n sets bit n-1, n > 32 is dropped, 0 or junk sets bit 31. Empty -> 0 (faceted)."""
+    if value.startswith('"'):
+        text = value[1:].split('"', 1)[0]
+    else:
+        text = re.split(r'[ \t\r\n,]', value, maxsplit=1)[0]
+    mask = 0
+    while text:
+        piece, _, text = text.partition(',')
+        n = re.match(r'\s*[-+]?\d*', piece).group().strip()
+        n = int(n) if n not in ('', '-', '+') else 0
+        if n <= 32:
+            mask |= 1 << ((n - 1) & 31)
+    return mask
+
+
+GAME_SMOOTHING_TOLERANCE = 0.008   # corners within this distance (per axis) are smoothed together
+
+
+def smoothing_mismatches(vertices, faces, masks_a, masks_b):
+    """Pairs of triangles meeting at a corner (within the game's tolerance) whose 'smoothed
+    together' state differs between two mask lists. This is how the game itself decides."""
+    cell = GAME_SMOOTHING_TOLERANCE
+    grid = {}
+    for i, v in enumerate(vertices):
+        grid.setdefault(tuple(math.floor(c / cell) for c in v), []).append(i)
+    near = {}
+    for i, v in enumerate(vertices):
+        key = tuple(math.floor(c / cell) for c in v)
+        group = []
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for dz in (-1, 0, 1):
+                    for j in grid.get((key[0] + dx, key[1] + dy, key[2] + dz), ()):
+                        if all(abs(p - q) <= cell for p, q in zip(v, vertices[j])):
+                            group.append(j)
+        near[i] = group
+    corner_faces = {}
+    for f, face in enumerate(faces):
+        for v in face:
+            corner_faces.setdefault(v, []).append(f)
+    lost, added = set(), set()
+    for v, group in near.items():
+        touching = sorted({f for u in group for f in corner_faces.get(u, ())})
+        for i, a in enumerate(touching):
+            for b in touching[i + 1:]:
+                smooth_a, smooth_b = masks_a[a] & masks_a[b] != 0, masks_b[a] & masks_b[b] != 0
+                if smooth_a and not smooth_b:
+                    lost.add((a, b))
+                elif smooth_b and not smooth_a:
+                    added.add((a, b))
+    return SmoothingDiff(len(lost), len(added))
+
+
+class SmoothingDiff(tuple):
+    """(lost, added): triangle pairs smoothed only in the first / only in the second mask list."""
+
+    def __new__(cls, lost, added):
+        return super().__new__(cls, (lost, added))
+
+    lost = property(lambda self: self[0])
+    added = property(lambda self: self[1])
+
+    def __bool__(self):
+        return bool(self[0] or self[1])
+
+    def __int__(self):
+        return self[0] + self[1]
 
 
 # --- Fixture tests -------------------------------------------------------------------------
@@ -261,11 +315,35 @@ def test_round_trip(path, expected):
                            for u, v in (render['tverts'][i] for i in face))
     check(exported_uvs == stored_uvs, 'round-trip UVs (after the editor V flip)')
     check([mtl for _, _, mtl in render['faces']] == expected['cube_materials'], 'round-trip material ids')
-    faces = [f for f, _, _ in render['faces']]
-    bad = smoothing_mismatches(faces, expected['cube_masks'], [m for _, m, _ in render['faces']])
-    check(bad == 0, f'round-trip smoothing: {bad} edges changed')
+    exported_masks = [m for _, m, _ in render['faces']]
+    check(exported_masks == expected['cube_masks'], f'round-trip smoothing masks exact: {exported_masks}')
     for name in ('MCDCX_SM_TestBox_01', 'MCDCX_SM_TestBox_02'):
         check(name in nodes and len(nodes[name]['faces']) == expected['hull_faces'], f'collision node {name}')
+
+    # Computed from sharp edges only: same smoothing as the game would have built from the original.
+    render = export_selected(['SM_TestBox'], smoothing_source='SHARP_EDGES')['io_scene_postal2']
+    faces = [f for f, _, _ in render['faces']]
+    bad = smoothing_mismatches(render['verts'], faces, expected['cube_masks'], [m for _, m, _ in render['faces']])
+    check(not bad, f'computed smoothing equivalent to the original: {bad} (lost, added) triangle pairs')
+
+
+def export_selected(names, **options):
+    for obj in bpy.context.view_layer.objects:
+        obj.select_set(obj.name in names)
+    bpy.context.view_layer.objects.active = bpy.data.objects[names[0]]
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / 'export.ase'
+        scene_settings = bpy.context.scene.postal2.ase_export
+        previous = {k: getattr(scene_settings, k) for k in options}
+        for k, v in options.items():
+            setattr(scene_settings, k, v)
+        try:
+            result = bpy.ops.postal2.ase_export(filepath=str(out))
+        finally:
+            for k, v in previous.items():
+                setattr(scene_settings, k, v)
+        check('FINISHED' in result, f'export {names} {options}: {result}')
+        return parse_ase(out) if 'FINISHED' in result else {}
 
 
 # --- Real packages (optional) --------------------------------------------------------------
@@ -277,7 +355,7 @@ def test_real_packages(folder: Path):
     packages = sorted(folder.glob('*.usx'))
     print(f'[TEST] real packages: {len(packages)} in {folder}')
     meshes = hull_count = agree = total = 0
-    smoothing_bad = smoothing_edges_meshes = 0
+    exact_meshes = multi_group_meshes = computed_lost = computed_meshes = 0
     for package_path in packages:
         pkg = reader.load_package(package_path)
         exports = pkg.exports_of_class('StaticMesh')
@@ -310,28 +388,37 @@ def test_real_packages(folder: Path):
             reset()
             objs = do_import([package_path], mesh_filter=exp.path, import_collision=False, arrange_grid=False)
             obj = next(iter(objs.values()))
-            for other in bpy.context.view_layer.objects:
-                other.select_set(other == obj)
-            with tempfile.TemporaryDirectory() as tmp:
-                out = Path(tmp) / 'rt.ase'
-                if 'FINISHED' not in bpy.ops.postal2.ase_export(filepath=str(out)):
-                    check(False, f'{exp.path}: export failed')
-                    continue
-                node = parse_ase(out)['io_scene_postal2']
+            node = export_selected([obj.name]).get('io_scene_postal2')
+            if node is None:
+                continue
             original = list({p for t in mesh.raw_triangles for p in t.positions})
             ok, worst = positions_match(node['verts'], original)
             check(ok, f'{exp.path}: round-trip positions (worst {worst:.2e})')
             kept = [t for t in mesh.raw_triangles if len(set(t.positions)) == 3]
-            if len(kept) == len(node['faces']):
-                bad = smoothing_mismatches([f for f, _, _ in node['faces']], [t.smoothing_mask for t in kept],
-                                           [m for _, m, _ in node['faces']])
-                smoothing_bad += bad
-                smoothing_edges_meshes += bad > 0
+            if len(kept) != len(node['faces']):
+                continue
+            original_masks = [t.smoothing_mask for t in kept]
+            exported = [m for _, m, _ in node['faces']]
+            faces = [f for f, _, _ in node['faces']]
+            # Auto: the stored masks (multi-group faces included) must come back bit for bit.
+            check(exported == original_masks, f'{exp.path}: smoothing masks not reproduced exactly')
+            exact_meshes += 1
+            multi_group_meshes += any(m & (m - 1) for m in original_masks)
+            computed = export_selected([obj.name], smoothing_source='SHARP_EDGES')['io_scene_postal2']
+            diff = smoothing_mismatches(computed['verts'], [f for f, _, _ in computed['faces']], original_masks,
+                                        [m for _, m, _ in computed['faces']])
+            # Computing from Blender's sharp edges may lose game smoothing that Blender cannot show,
+            # but must never smooth faces the original kept hard.
+            check(diff.added == 0, f'{exp.path}: computed smoothing joins {diff.added} pairs kept hard originally')
+            computed_lost += diff.lost
+            computed_meshes += bool(diff)
     ratio = agree / total if total else 1.0
     check(ratio > 0.99, f'winding agreement {agree}/{total}')
     print(f'  {meshes} meshes, {hull_count} collision hulls, winding agreement {100 * ratio:.2f}%')
-    print(f'  [INFO] exporter smoothing round trip: {smoothing_bad} edges changed in '
-          f'{smoothing_edges_meshes} sampled meshes (exporter backlog #1, not an importer failure)')
+    print(f'  smoothing round trip (Auto): {exact_meshes} sampled meshes reproduced bit for bit '
+          f'({multi_group_meshes} with multi-group faces)')
+    print(f'  [INFO] Sharp Edges mode: no smoothing added; {computed_lost} triangle pairs lost smoothing in '
+          f'{computed_meshes} meshes (contacts Blender shading cannot show: single vertices, non-manifold edges)')
 
 
 def main():

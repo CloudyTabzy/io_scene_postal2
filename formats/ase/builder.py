@@ -11,8 +11,7 @@ from mathutils import Matrix, Vector
 from ...core.transform import get_coordinate_system_transform
 from ...core.traversal import DfsObject
 from .model import ASEScene, ASEGeometryObject, ASEFace, ASEFaceNormal, ASEVertexNormal, ASEUVLayer, RENDER_NODE_NAME, is_collision_name
-
-SMOOTHING_GROUP_MAX = 32
+from .smoothing import GROUP_COUNT, STORED_MASKS_ATTRIBUTE, SmoothingMesh, assign_smoothing
 
 # Largest concave dihedral angle accepted on MCDCX_ collision hulls.
 COLLISION_CONVEX_TOLERANCE = math.radians(1.0)
@@ -36,6 +35,36 @@ class ASEBuildOptions(object):
         self.forward_axis = 'X'
         self.up_axis = 'Z'
         self.scct_versus_mcdcx_flip = False
+        self.smoothing_source = 'AUTO'
+
+
+def _smoothing_mesh(mesh_data: Mesh, positions, use_stored_masks: bool) -> SmoothingMesh:
+    """Smoothing input for one exported object (positions in export space)."""
+    polygons = [tuple(polygon.vertices) for polygon in mesh_data.polygons]
+    smooth = [False] * len(polygons)
+    mesh_data.polygons.foreach_get('use_smooth', smooth)
+
+    sharp_edges = set()
+    attribute = mesh_data.attributes.get('sharp_edge')
+    if attribute is not None and attribute.domain == 'EDGE' and attribute.data_type == 'BOOLEAN':
+        flags = [False] * len(mesh_data.edges)
+        attribute.data.foreach_get('value', flags)
+        edge_vertices = [0] * (2 * len(mesh_data.edges))
+        mesh_data.edges.foreach_get('vertices', edge_vertices)
+        for i, sharp in enumerate(flags):
+            if sharp:
+                a, b = edge_vertices[2 * i], edge_vertices[2 * i + 1]
+                sharp_edges.add((a, b) if a < b else (b, a))
+
+    stored = None
+    if use_stored_masks:
+        attribute = mesh_data.attributes.get(STORED_MASKS_ATTRIBUTE)
+        if attribute is not None and attribute.domain == 'FACE' and attribute.data_type == 'INT':
+            values = [0] * len(polygons)
+            attribute.data.foreach_get('value', values)
+            stored = [v & 0xFFFFFFFF for v in values]
+
+    return SmoothingMesh(polygons, [tuple(p) for p in positions], [not s for s in smooth], sharp_edges, stored)
 
 
 def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[DfsObject]) -> ASEScene:
@@ -86,6 +115,8 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
             max_uv_layers = max(max_uv_layers, len(mesh_data.uv_layers))
 
         geometry_object.uv_layers = [ASEUVLayer() for _ in range(max_uv_layers)]
+        smoothing_meshes = []   # one SmoothingMesh per exported object of this geometry object
+        face_polygons = []      # per render face: (smoothing mesh index, polygon index)
 
         for dfs_object in geometry_object_info.dfs_objects:
             obj = dfs_object.obj
@@ -153,8 +184,16 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
 
             mesh_data.calc_loop_triangles()
 
-            # Calculate smoothing groups.
-            poly_groups, groups = mesh_data.calc_smooth_groups(use_bitflags=False)
+            # Smoothing input for this object; groups are assigned once all objects are known,
+            # because PostEd smooths across objects that touch.
+            if not geometry_object.is_collision:
+                smoothing_meshes.append(_smoothing_mesh(
+                    mesh_data, geometry_object.vertices[geometry_object.vertex_offset:],
+                    options.smoothing_source == 'AUTO'))
+                if mesh_data.has_custom_normals:
+                    ase.warnings.append(f'\'{obj.name}\' has custom normals, which PostEd ignores: '
+                                        f'shading in game comes from sharp edges and flat faces')
+            smoothing_mesh_index = len(smoothing_meshes) - 1
 
             # Figure out how many scaling axes are negative.
             # This is important for calculating the normals of the mesh.
@@ -181,29 +220,13 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
 
             del face_material_indices
 
-            # TODO: There is an edge case here where if two different meshes have identical or nearly identical
-            # vertices and also matching smoothing groups, the engine's importer will incorrectly calculate the
-            # normal of any faces that have the shared vertices.
-            # The get around this, we could detect the overlapping vertices and display a warning, though checking
-            # for unique vertices can be quite expensive (use a KD-tree!)
-            # Another thing we can do is; when we find an overlapping vertex, we find out the range of smoothing
-            # groups that were used for that mesh. Then we can simply dodge the smoothing group by offseting the
-            # smoothing groups for the current mesh. This should work the majority of the time.
-
-            # Faces
+            # Faces (smoothing masks are filled in after all objects; collision faces stay 0)
             for _, loop_triangle in enumerate(mesh_data.loop_triangles):
                 face = ASEFace()
                 face.a, face.b, face.c = map(lambda j: geometry_object.vertex_offset + mesh_data.loops[loop_triangle.loops[j]].vertex_index, loop_triangle_index_order)
                 if not geometry_object.is_collision:
                     face.material_index = material_indices[loop_triangle.material_index]
-                # The UT2K4 importer only accepts 32 smoothing groups. Anything past this completely mangles the
-                # smoothing groups and effectively makes the whole model use sharp-edge rendering.
-                # The fix is to constrain the smoothing group between 0 and 31 by applying a modulo of 32 to the actual
-                # smoothing group index.
-                # This may result in bad calculated normals on export in rare cases. For example, if a face with a
-                # smoothing group of 3 is adjacent to a face with a smoothing group of 35 (35 % 32 == 3), those faces
-                # will be treated as part of the same smoothing group.
-                face.smoothing = (poly_groups[loop_triangle.polygon_index] - 1) % SMOOTHING_GROUP_MAX
+                    face_polygons.append((smoothing_mesh_index, loop_triangle.polygon_index))
                 geometry_object.faces.append(face)
 
             if not geometry_object.is_collision:
@@ -272,6 +295,16 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
 
             dfs_objects_processed += 1
             context.window_manager.progress_update(dfs_objects_processed)
+
+        if smoothing_meshes:
+            smoothing = assign_smoothing(smoothing_meshes)
+            for face, (mesh_index, polygon_index) in zip(geometry_object.faces, face_polygons):
+                face.smoothing = smoothing.masks[mesh_index][polygon_index]
+            ase.smoothing_stored_objects += sum(smoothing.used_stored)
+            if smoothing.unresolved_conflicts:
+                ase.warnings.append(f'More than {GROUP_COUNT} smoothing groups meet in one place: '
+                                    f'{smoothing.unresolved_conflicts} touching group pairs had to share a group and '
+                                    f'will be smoothed together in game (the most similar surfaces were chosen)')
 
         ase.geometry_objects.append(geometry_object)
     

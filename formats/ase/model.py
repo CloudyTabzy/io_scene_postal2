@@ -11,7 +11,7 @@ class ASEFace:
         self.ab: int = 0
         self.bc: int = 0
         self.ca: int = 0
-        self.smoothing: int = 0
+        self.smoothing: int = 0     # 32-bit smoothing mask, 0 = faceted (see smoothing.py)
         self.material_index: int = 0
 
 
@@ -65,3 +65,5 @@ class ASEScene:
     def __init__(self):
         self.materials: List[str] = []
         self.geometry_objects: List[ASEGeometryObject] = []
+        self.warnings: List[str] = []
+        self.smoothing_stored_objects: int = 0   # objects exported with their stored masks
