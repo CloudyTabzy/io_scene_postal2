@@ -9,6 +9,7 @@ layout. That catches broken names and attribute access, not visual layout proble
 
 import importlib
 import sys
+from types import SimpleNamespace
 from pathlib import Path
 
 import bpy
@@ -46,7 +47,9 @@ def check_registration(addon):
         addon.register()
         assert hasattr(bpy.types.Scene, 'postal2'), 'Scene.postal2 missing'
         assert hasattr(bpy.ops.postal2, 'ase_export'), 'export operator missing'
-        assert hasattr(bpy.types, 'POSTAL2_FH_ase'), 'file handler missing'
+        assert hasattr(bpy.types, 'POSTAL2_FH_ase'), 'ASE file handler missing'
+        assert hasattr(bpy.ops.postal2, 'usx_import'), 'import operator missing'
+        assert hasattr(bpy.types, 'POSTAL2_FH_usx'), 'USX file handler missing'
         addon.unregister()
         assert not hasattr(bpy.types.Scene, 'postal2'), 'Scene.postal2 not removed'
         print(f'[PASS] register/unregister cycle {cycle}')
@@ -91,6 +94,14 @@ def check_draw(addon):
 
     settings.POSTAL2_PT_scene_settings.draw(PanelSelf(), context)
     print('[PASS] draw: scene settings panel')
+
+    usx_ops = sys.modules[f'{PACKAGE}.formats.usx.operators']
+    for source in ('RAW', 'RENDER'):
+        for transform_source in ('SCENE', 'CUSTOM'):
+            options = SimpleNamespace(geometry_source=source, import_collision=source == 'RAW',
+                                      transform_source=transform_source, scale=1.0, forward_axis='X', up_axis='Z')
+            usx_ops.POSTAL2_OT_usx_import.draw(FakeOperatorSelf(options), context)
+    print('[PASS] draw: USX import operator')
     addon.unregister()
 
 

@@ -1,9 +1,13 @@
-"""One subpackage per file format. Register new formats in FORMATS."""
+"""One subpackage per file format. Register new formats in FORMATS.
 
-from . import ase
+ue2/ holds the plain-data package readers shared by the importers; it registers nothing.
+"""
+
+from . import ase, usx
 
 FORMATS = (
     ase,
+    usx,
 )
 
 

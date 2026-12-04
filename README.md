@@ -5,7 +5,8 @@ Blender extension for getting assets in and out of **POSTAL 2** (Unreal Engine 2
 | | |
 |---|---|
 | Blender | 5.2 LTS (the only version tested) |
-| Formats | ASE static mesh export (`File > Export > POSTAL 2 Static Mesh (.ase)`), plus a per-collection exporter |
+| Import | Static meshes straight from POSTAL 2 packages: `File > Import > POSTAL 2 Static Meshes (.usx)` or drag and drop. Smoothing groups, up to 8 UV channels, vertex colors, material slots and `MCDCX_` collision hulls |
+| Export | ASE static meshes for PostEd: `File > Export > POSTAL 2 Static Mesh (.ase)`, plus a per-collection exporter |
 | License | GPL-3.0-or-later (see `LICENSE`) |
 
 ## Credits
@@ -23,6 +24,8 @@ core/                  format-independent helpers
   traversal.py         depth-first object / collection-instance traversal
   materials.py         material helpers
 formats/               one subpackage per file format
+  ue2/                 plain-data package readers (no Blender): package container, StaticMesh
+  usx/                 .usx importer: importer (package data to Blender), properties, operators, menus
   ase/                 model -> builder (Blender to model) -> writer (model to text),
                        plus properties, operators, ui, menus
 tests/                 background-Blender tests (excluded from builds)
@@ -37,9 +40,11 @@ Run the tests (Blender 5.2, from the repo root):
 ```
 blender -b --factory-startup --python-exit-code 1 --python tests/smoke_test.py
 blender -b --factory-startup --python-exit-code 1 --python tests/export_regression.py
+blender -b --factory-startup --python-exit-code 1 --python tests/import_test.py [-- --packages DIR]
 ```
 
 - `smoke_test.py`: register/unregister cycles, Reload Scripts, and all UI draw paths.
+- `import_test.py`: imports a synthetic package written by `tests/usx_fixture.py` with every option, then round-trips it through the ASE exporter. With `--packages DIR` (or `POSTAL2_PACKAGES`), it also imports every `.usx` in a folder of your own game files and checks winding, collision hulls and round-trip positions. Game files never belong in this repository.
 - `export_regression.py`: exports nine fixed scenes and compares them **byte-for-byte** with `tests/golden/`. After an *intentional* output change, regenerate with `... export_regression.py -- --update` and review the diff before committing.
 
 Build an installable zip:
