@@ -1,5 +1,8 @@
 """Coordinate-system conversion and transform settings shared by every format."""
 
+import math
+
+import bpy
 from bpy.props import EnumProperty, FloatProperty
 from bpy.types import Context, PropertyGroup, Scene, UILayout
 from mathutils import Matrix, Vector
@@ -67,6 +70,26 @@ def get_coordinate_system_transform(forward_axis: str = 'X', up_axis: str = 'Z')
     ))
 
 
+# PostEd mirrors X when it imports ASE vertices: Unreal space = POSTED_MIRROR_X @ ASE space.
+POSTED_MIRROR_X = Matrix.Scale(-1.0, 4, Vector((1.0, 0.0, 0.0)))
+
+
+def get_blender_to_ase_matrix(scale: float, forward_axis: str, up_axis: str) -> Matrix:
+    """Blender space -> ASE file space, as the ASE exporter applies it (on top of matrix_world)."""
+    return (get_coordinate_system_transform(forward_axis, up_axis) @
+            Matrix.Rotation(math.pi, 4, 'Z') @
+            Matrix.Scale(scale, 4))
+
+
+def get_unreal_to_blender_matrix(scale: float, forward_axis: str, up_axis: str) -> Matrix:
+    """Unreal space (as stored in packages) -> Blender space.
+
+    The exact inverse of "ASE export + PostEd import" with the same settings, so importing a mesh
+    and exporting it again reproduces the original coordinates.
+    """
+    return (POSTED_MIRROR_X @ get_blender_to_ase_matrix(scale, forward_axis, up_axis)).inverted()
+
+
 def resolve_transform_settings(props: TransformMixin, scene: Scene) -> TransformMixin:
     """Return the settings that actually apply: the scene defaults or the custom ones on `props`."""
     match props.transform_source:
@@ -84,6 +107,25 @@ def draw_transform_controls(layout: UILayout, props: TransformMixin):
     layout.prop(props, 'scale')
     layout.prop(props, 'forward_axis')
     layout.prop(props, 'up_axis')
+
+
+def draw_transform_panel(layout: UILayout, props: TransformMixin):
+    """Collapsible Transform panel for operators: source (scene/custom) and the resulting values."""
+    transform_header, transform_panel = layout.panel('Transform', default_closed=True)
+    transform_header.label(text='Transform')
+
+    if transform_panel:
+        transform_panel.use_property_split = True
+        transform_panel.use_property_decorate = False
+
+        if hasattr(props, 'export_space'):
+            transform_panel.prop(props, 'export_space')
+
+        transform_panel.prop(props, 'transform_source')
+
+        flow = transform_panel.grid_flow()
+        flow.enabled = props.transform_source != 'SCENE'
+        draw_transform_controls(flow, resolve_transform_settings(props, bpy.context.scene))
 
 
 classes = (

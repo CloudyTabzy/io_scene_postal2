@@ -7,7 +7,7 @@ the operators (which import it).
 import bpy
 from bpy.types import UIList, UILayout
 
-from ...core.transform import TransformMixin, draw_transform_controls, resolve_transform_settings
+from ...core.transform import draw_transform_panel  # noqa: F401  (re-exported for operators)
 from .properties import MaterialMappingMixin, VertexColorMixin
 
 
@@ -73,24 +73,6 @@ def draw_vertex_colors_panel(layout: UILayout, props: VertexColorMixin, populate
             row = split.row(align=True)
             row.operator(populate_operator_idname, icon='FILE_REFRESH', text='')
             row.prop(props, 'vertex_color_attribute', icon='GROUP_VCOL', text='')
-
-
-def draw_transform_panel(layout: UILayout, props: TransformMixin):
-    transform_header, transform_panel = layout.panel('Transform', default_closed=True)
-    transform_header.label(text='Transform')
-
-    if transform_panel:
-        transform_panel.use_property_split = True
-        transform_panel.use_property_decorate = False
-
-        if hasattr(props, 'export_space'):
-            transform_panel.prop(props, 'export_space')
-
-        transform_panel.prop(props, 'transform_source')
-
-        flow = transform_panel.grid_flow()
-        flow.enabled = props.transform_source != 'SCENE'
-        draw_transform_controls(flow, resolve_transform_settings(props, bpy.context.scene))
 
 
 def draw_advanced_panel(layout: UILayout, props):
