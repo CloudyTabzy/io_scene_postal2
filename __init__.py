@@ -1,43 +1,37 @@
+"""POSTAL 2 Import-Export: Blender tools for POSTAL 2 (Unreal Engine 2) assets.
+
+Layout:
+    core/       format-independent helpers (transforms, traversal, materials)
+    formats/    one subpackage per file format (ase/ ...)
+    settings.py Scene.postal2 root settings + Properties panel
+"""
+
 if 'bpy' in locals():
-    import importlib
-    if 'ase'        in locals(): importlib.reload(ase)
-    if 'builder'    in locals(): importlib.reload(builder)
-    if 'writer'     in locals(): importlib.reload(writer)
-    if 'properties' in locals(): importlib.reload(properties)
-    if 'exporter'   in locals(): importlib.reload(exporter)
-    if 'dfs'        in locals(): importlib.reload(dfs)
+    # "Reload Scripts" re-runs only this file. Drop the cached submodules so the
+    # imports below load fresh code. Removing them from sys.modules is not enough:
+    # `from . import x` returns the package attribute `x` if it still exists.
+    import sys
+    for _name in [name for name in sys.modules if name.startswith(f'{__name__}.')]:
+        del sys.modules[_name]
+        globals().pop(_name[len(__name__) + 1:], None)
 
-import bpy
-import bpy.utils.previews
-from . import ase
-from . import builder
-from . import writer
-from . import properties
-from . import exporter
-from . import dfs
+import bpy  # noqa: E402  (must come after the reload check above)
 
-classes = properties.classes + exporter.classes
+from . import core, formats, settings  # noqa: E402
 
-
-def menu_func_export(self, context):
-    self.layout.operator(exporter.ASE_OT_export.bl_idname, text='ASCII Scene Export (.ase)')
+# Registration order matters: settings.py points at property groups from core and formats.
+_MODULES = (
+    core,
+    formats,
+    settings,
+)
 
 
 def register():
-    for cls in classes:
-        bpy.utils.register_class(cls)
-
-    bpy.types.Scene.ase_settings = bpy.props.PointerProperty(type=properties.ASE_PG_scene_settings, options={'HIDDEN'})
-    bpy.types.Scene.ase_export = bpy.props.PointerProperty(type=properties.ASE_PG_export, options={'HIDDEN'})
-
-    bpy.types.TOPBAR_MT_file_export.append(menu_func_export)
+    for module in _MODULES:
+        module.register()
 
 
 def unregister():
-    bpy.types.TOPBAR_MT_file_export.remove(menu_func_export)
-
-    del bpy.types.Scene.ase_settings
-    del bpy.types.Scene.ase_export
-
-    for cls in classes:
-        bpy.utils.unregister_class(cls)
+    for module in reversed(_MODULES):
+        module.unregister()

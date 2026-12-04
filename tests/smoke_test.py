@@ -1,0 +1,105 @@
+"""Smoke test: registration cycles, "Reload Scripts" behaviour, and UI draw code.
+
+Run:
+    blender -b --factory-startup --python-exit-code 1 --python tests/smoke_test.py
+
+Background Blender has no UI, so draw() methods run against a permissive stand-in
+layout. That catches broken names and attribute access, not visual layout problems.
+"""
+
+import importlib
+import sys
+from pathlib import Path
+
+import bpy
+
+sys.dont_write_bytecode = True
+
+REPO = Path(__file__).resolve().parent.parent
+PACKAGE = REPO.name  # the repo folder is the package (io_scene_postal2)
+sys.path.insert(0, str(REPO.parent))
+
+
+class FakeLayout:
+    """Accepts any layout call; panel()/panel_prop() return (header, body) pairs."""
+
+    def panel(self, *_args, **_kwargs):
+        return FakeLayout(), FakeLayout()
+
+    panel_prop = panel
+
+    def __getattr__(self, _name):
+        return lambda *_args, **_kwargs: FakeLayout()
+
+
+class FakeOperatorSelf:
+    def __init__(self, props=None):
+        self.layout = FakeLayout()
+        self._props = props
+
+    def __getattr__(self, name):
+        return getattr(self._props, name)
+
+
+def check_registration(addon):
+    for cycle in range(2):
+        addon.register()
+        assert hasattr(bpy.types.Scene, 'postal2'), 'Scene.postal2 missing'
+        assert hasattr(bpy.ops.postal2, 'ase_export'), 'export operator missing'
+        assert hasattr(bpy.types, 'POSTAL2_FH_ase'), 'file handler missing'
+        addon.unregister()
+        assert not hasattr(bpy.types.Scene, 'postal2'), 'Scene.postal2 not removed'
+        print(f'[PASS] register/unregister cycle {cycle}')
+
+
+def check_reload(addon):
+    addon.register()
+    before = {n: m for n, m in sys.modules.items() if n.startswith(f'{PACKAGE}.')}
+    addon.unregister()
+    addon = importlib.reload(addon)  # what Blender's "Reload Scripts" does
+    addon.register()
+    after = {n: m for n, m in sys.modules.items() if n.startswith(f'{PACKAGE}.')}
+    stale = sorted(n for n in after if after[n] is before.get(n))
+    assert after and not stale, f'stale submodules after reload: {stale}'
+    print(f'[PASS] reload ({len(after)} submodules re-imported)')
+    return addon
+
+
+def check_draw(addon):
+    # Addon is registered at this point (by check_reload).
+    ops = sys.modules[f'{PACKAGE}.formats.ase.operators']
+    settings = sys.modules[f'{PACKAGE}.settings']
+    context = bpy.context
+    scene_props = context.scene.postal2.ase_export
+
+    for mode in ('AUTOMATIC', 'MANUAL'):
+        for source in ('SCENE', 'CUSTOM'):
+            scene_props.material_mode = mode
+            scene_props.transform_source = source
+            scene_props.vertex_color_mode = 'EXPLICIT'
+            ops.POSTAL2_OT_ase_export.draw(FakeOperatorSelf(), context)
+    print('[PASS] draw: scene export operator')
+
+    collection_props = scene_props  # same mixin fields; export_space comes from the stand-in
+    fake = FakeOperatorSelf(collection_props)
+    fake.export_space = 'INSTANCE'
+    ops.POSTAL2_OT_ase_export_collection.draw(fake, context)
+    print('[PASS] draw: collection export operator')
+
+    class PanelSelf:
+        layout = FakeLayout()
+
+    settings.POSTAL2_PT_scene_settings.draw(PanelSelf(), context)
+    print('[PASS] draw: scene settings panel')
+    addon.unregister()
+
+
+def main():
+    addon = importlib.import_module(PACKAGE)
+    check_registration(addon)
+    addon = check_reload(addon)
+    check_draw(addon)
+    print('Smoke test OK')
+
+
+main()

@@ -1,7 +1,9 @@
+"""Serialise an ASEScene to the ASE text format PostEd reads."""
+
 from pathlib import Path
 from typing import Iterable
 
-from .ase import ASE
+from .model import ASEScene
 
 
 # Type alias for datum.
@@ -56,7 +58,7 @@ class ASECommand(object):
         return child
 
 
-def write_ase(filepath: str, ase: ASE):
+def write_ase(filepath: str, ase: ASEScene):
     ASEWriter(filepath).write(ase)
 
 
@@ -113,7 +115,7 @@ class ASEWriter(object):
             self.write_command(command)
 
     @staticmethod
-    def build_ase_tree(ase: ASE) -> ASEFile:
+    def build_ase_tree(ase: ASEScene) -> ASEFile:
         root = ASEFile()
         root.add_command('3DSMAX_ASCIIEXPORT').push_datum(200)
 
@@ -209,7 +211,7 @@ class ASEWriter(object):
 
         return root
 
-    def write(self, ase: ASE):
+    def write(self, ase: ASEScene):
         self.indent = 0
         ase_file = self.build_ase_tree(ase)
         self.write_file(ase_file)

@@ -26,17 +26,17 @@ REPO = Path(__file__).resolve().parent.parent
 GOLDEN_DIR = REPO / 'tests' / 'golden'
 
 # --- Add-on API surface (update these when the add-on is renamed) -----------
-MODULE_NAME = 'io_scene_ase'
-OP_EXPORT = 'io_scene_ase.ase_export'
-OP_EXPORT_COLLECTION = 'io_scene_ase.ase_export_collection'
+MODULE_NAME = 'io_scene_postal2'
+OP_EXPORT = 'postal2.ase_export'
+OP_EXPORT_COLLECTION = 'postal2.ase_export_collection'
 
 
 def export_settings(scene):
-    return scene.ase_export
+    return scene.postal2.ase_export
 
 
 def transform_settings(scene):
-    return scene.ase_settings
+    return scene.postal2.transform
 # -----------------------------------------------------------------------------
 
 

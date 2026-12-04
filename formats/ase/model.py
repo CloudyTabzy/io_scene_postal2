@@ -1,3 +1,5 @@
+"""In-memory model of an ASE (ASCII Scene Export) file, as written for PostEd."""
+
 from typing import List
 
 
@@ -25,8 +27,12 @@ class ASEFaceNormal:
         self.vertex_normals: list[ASEVertexNormal] = [ASEVertexNormal()] * 3
 
 
+# PostEd only recognises MCDCX-prefixed collision nodes; other MCD* nodes are skipped.
+COLLISION_PREFIX = 'MCDCX_'
+
+
 def is_collision_name(name: str) -> bool:
-    return name.startswith('MCDCX_')
+    return name.startswith(COLLISION_PREFIX)
 
 
 class ASEUVLayer:
@@ -51,7 +57,7 @@ class ASEGeometryObject:
         return is_collision_name(self.name)
 
 
-class ASE(object):
+class ASEScene:
     def __init__(self):
         self.materials: List[str] = []
         self.geometry_objects: List[ASEGeometryObject] = []

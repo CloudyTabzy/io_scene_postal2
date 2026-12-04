@@ -1,15 +1,17 @@
 schema_version = "1.0.0"
-id = "io_scene_ase"
-version = "2.3.2"
-name = "ASCII Scene Export (.ase)"
-tagline = "Export .ase files used in Unreal Engine 1 & 2"
-maintainer = "Colin Basnett <cmbasnett@gmail.com>"
+
+id = "io_scene_postal2"
+version = "0.1.0"
+name = "POSTAL 2 Import-Export"
+tagline = "Import and export POSTAL 2 (Unreal Engine 2) assets"
+maintainer = "CloudyTabzy"
 type = "add-on"
-website = "https://github.com/DarklightGames/io_scene_ase/"
-tags = ["Game Engine", "Import-Export"]
-blender_version_min = "4.2.0"
-# Optional: maximum supported Blender version
-# blender_version_max = "5.1.0"
+tags = ["Import-Export", "Game Engine"]
+
+# Targets Blender 5.2 LTS; older versions are not tested.
+blender_version_min = "5.2.0"
+
+# Fork of DarklightGames/io_scene_ase v2.3.2 (Colin Basnett), see README.md.
 license = [
   "SPDX:GPL-3.0-or-later",
 ]
@@ -17,11 +19,16 @@ license = [
 [build]
 paths_exclude_pattern = [
   "/.git/",
-  "__pycache__/",
-  "/venv/",
   "/.github/",
+  "__pycache__/",
+  "/tests/",
+  "/venv/",
+  "/.venv/",
   ".gitignore",
+  ".gitattributes",
+  ".editorconfig",
+  "*.zip",
 ]
 
 [permissions]
-files = "Export .ase files to disk"
+files = "Import and export POSTAL 2 asset files"

@@ -1,16 +1,17 @@
-from typing import Iterable, Optional, List, Dict, cast
-from collections import OrderedDict
+"""Convert Blender objects into an ASEScene."""
 
-
-from bpy.types import Context, Material, Mesh
-
-from .ase import ASE, ASEGeometryObject, ASEFace, ASEFaceNormal, ASEVertexNormal, ASEUVLayer, is_collision_name
-import bpy
-import bmesh
 import math
+from collections import OrderedDict
+from typing import Dict, Iterable, List, Optional, cast
+
+import bmesh
+import bpy
+from bpy.types import Context, Material, Mesh
 from mathutils import Matrix, Vector
 
-from .dfs import DfsObject
+from ...core.transform import get_coordinate_system_transform
+from ...core.traversal import DfsObject
+from .model import ASEScene, ASEGeometryObject, ASEFace, ASEFaceNormal, ASEVertexNormal, ASEUVLayer, is_collision_name
 
 SMOOTHING_GROUP_MAX = 32
 
@@ -35,39 +36,8 @@ class ASEBuildOptions(object):
         self.scct_versus_mcdcx_flip = False
 
 
-def get_vector_from_axis_identifier(axis_identifier: str) -> Vector:
-    match axis_identifier:
-        case 'X':
-            return Vector((1.0, 0.0, 0.0))
-        case 'Y':
-            return Vector((0.0, 1.0, 0.0))
-        case 'Z':
-            return Vector((0.0, 0.0, 1.0))
-        case '-X':
-            return Vector((-1.0, 0.0, 0.0))
-        case '-Y':
-            return Vector((0.0, -1.0, 0.0))
-        case '-Z':
-            return Vector((0.0, 0.0, -1.0))
-        case _:
-            assert False, f"Invalid axis identifier '{axis_identifier}'"
-
-
-def get_coordinate_system_transform(forward_axis: str = 'X', up_axis: str = 'Z') -> Matrix:
-    forward = get_vector_from_axis_identifier(forward_axis)
-    up = get_vector_from_axis_identifier(up_axis)
-    left = up.cross(forward)
-    assert isinstance(left, Vector)
-    return Matrix((
-        (forward.x, forward.y, forward.z, 0.0),
-        (left.x, left.y, left.z, 0.0),
-        (up.x, up.y, up.z, 0.0),
-        (0.0, 0.0, 0.0, 1.0)
-    ))
-
-
-def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[DfsObject]) -> ASE:
-    ase = ASE()
+def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[DfsObject]) -> ASEScene:
+    ase = ASEScene()
     if options.materials is None:
         ase.materials = []
     else:
