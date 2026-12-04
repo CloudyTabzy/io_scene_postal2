@@ -14,6 +14,9 @@ from .model import ASEScene, ASEGeometryObject, ASEFace, ASEFaceNormal, ASEVerte
 
 SMOOTHING_GROUP_MAX = 32
 
+# Largest concave dihedral angle accepted on MCDCX_ collision hulls.
+COLLISION_CONVEX_TOLERANCE = math.radians(1.0)
+
 class ASEBuildError(Exception):
     pass
 
@@ -92,10 +95,13 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
                 bm = bmesh.new()
                 try:
                     bm.from_mesh(obj.data)
+                    bm.normal_update()
                     for edge in bm.edges:
                         if not edge.is_manifold:
                             raise ASEBuildError(f'Collision mesh \'{obj.name}\' is not manifold')
-                        if not edge.is_convex:
+                        # Tolerance instead of BMEdge.is_convex, which also fails nearly flat edges
+                        # (float noise on coplanar triangles); the game's own hulls need this.
+                        if edge.calc_face_angle_signed(0.0) < -COLLISION_CONVEX_TOLERANCE:
                             raise ASEBuildError(f'Collision mesh \'{obj.name}\' is not convex')
                 finally:
                     bm.free()
