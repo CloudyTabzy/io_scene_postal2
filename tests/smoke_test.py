@@ -50,6 +50,9 @@ def check_registration(addon):
         assert hasattr(bpy.types, 'POSTAL2_FH_ase'), 'ASE file handler missing'
         assert hasattr(bpy.ops.postal2, 'usx_import'), 'import operator missing'
         assert hasattr(bpy.types, 'POSTAL2_FH_usx'), 'USX file handler missing'
+        assert hasattr(bpy.ops.postal2, 'game_shading_preview'), 'preview operator missing'
+        assert hasattr(bpy.ops.postal2, 'game_shading_preview_clear'), 'preview clear operator missing'
+        assert hasattr(bpy.types, 'POSTAL2_PT_game_shading_preview'), 'preview panel missing'
         addon.unregister()
         assert not hasattr(bpy.types.Scene, 'postal2'), 'Scene.postal2 not removed'
         print(f'[PASS] register/unregister cycle {cycle}')
@@ -102,6 +105,20 @@ def check_draw(addon):
                                       transform_source=transform_source, scale=1.0, forward_axis='X', up_axis='Z')
             usx_ops.POSTAL2_OT_usx_import.draw(FakeOperatorSelf(options), context)
     print('[PASS] draw: USX import operator')
+
+    # The panel shows Solid mode's colour setting; its Attribute mode is the 'VERTEX' identifier.
+    color_types = [i.identifier for i in bpy.types.View3DShading.bl_rna.properties['color_type'].enum_items]
+    assert 'VERTEX' in color_types, color_types
+    ase_ui = sys.modules[f'{PACKAGE}.formats.ase.ui']
+    ase_ui.POSTAL2_PT_game_shading_preview.draw(PanelSelf(), context)
+    cube = bpy.data.objects.get('Cube')
+    assert cube is not None, 'factory scene cube missing'
+    for obj in context.view_layer.objects:
+        obj.select_set(obj == cube)
+    assert 'FINISHED' in bpy.ops.postal2.game_shading_preview()
+    ase_ui.POSTAL2_PT_game_shading_preview.draw(PanelSelf(), context)
+    assert 'FINISHED' in bpy.ops.postal2.game_shading_preview_clear()
+    print('[PASS] draw: game shading preview panel (with and without a preview)')
     addon.unregister()
 
 

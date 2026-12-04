@@ -1,4 +1,5 @@
-"""Unit tests for formats/ase/smoothing.py (smoothing-group assignment for ASE export).
+"""Tests for ASE smoothing and game shading: formats/ase/smoothing.py (smoothing-group assignment),
+formats/ase/game_shading.py (the game's normal rebuild) and the Game Shading Preview operators.
 
 Run:
     blender -b --factory-startup --python-exit-code 1 --python tests/smoothing_test.py
@@ -8,6 +9,8 @@ import importlib
 import math
 import sys
 from pathlib import Path
+
+from mathutils import Vector
 
 sys.dont_write_bytecode = True
 REPO = Path(__file__).resolve().parent.parent
@@ -284,6 +287,185 @@ def test_blender_shading():
     blender_oracle('cylinder, sharp above 30 deg', cylinder_obj)
 
 
+def close(a, b, tolerance=1e-5):
+    return all(abs(x - y) <= tolerance for x, y in zip(a, b))
+
+
+def test_game_normals():
+    print('[TEST] game normal rebuild')
+    gs = importlib.import_module(f'{REPO.name}.formats.ase.game_shading')
+    quad = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0)]
+    n = gs.game_corner_normals(quad, [(0, 1, 2), (0, 2, 3)], [1, 1])
+    check(all(close(c, (0.0, 0.0, 1.0)) for corners in n for c in corners), 'planar quad: face normal everywhere')
+
+    # Triangle A in the XY plane (normal +Z), B in the XZ plane (normal +Y), sharing edge 0-1.
+    fold = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]
+    faces = [(0, 1, 2), (1, 0, 3)]
+    s = 1.0 / math.sqrt(2.0)
+    n = gs.game_corner_normals(fold, faces, [4, 4])
+    check(close(n[0][0], (0.0, s, s)) and close(n[0][1], (0.0, s, s)) and close(n[0][2], (0.0, 0.0, 1.0))
+          and close(n[1][2], (0.0, 1.0, 0.0)), 'shared group: averaged at the shared corners only')
+    for masks in ([1, 2], [0, 0]):
+        n = gs.game_corner_normals(fold, faces, masks)
+        check(all(close(c, (0.0, 0.0, 1.0)) for c in n[0]) and all(close(c, (0.0, 1.0, 0.0)) for c in n[1]),
+              f'masks {masks}: own normals only')
+    n = gs.game_corner_normals(fold, faces, [3, 6])
+    check(close(n[0][0], (0.0, s, s)), 'masks sharing one bit (3 & 6) smooth together')
+
+    # Unconnected triangles whose corners lie within / beyond the 0.008 tolerance.
+    for gap, smoothed in ((0.005, True), (0.02, False)):
+        pts = fold + [(1.0 + gap, 0.0, 0.0), (0.0, gap, 0.0), (0.0, 0.0, 1.0)]
+        n = gs.game_corner_normals(pts, [(0, 1, 2), (4, 5, 6)], [1, 1])
+        check(close(n[0][0], (0.0, s, s), 1e-2) == smoothed, f'corners {gap} apart smoothed: {smoothed}')
+
+
+def expected_game_normals(me):
+    """Independent check for a mesh made of triangles that all share one smoothing group: the game
+    normal at a vertex is the normalised sum of the unit normals of all triangles touching it."""
+    sums = {}
+    for poly in me.polygons:
+        for v in poly.vertices:
+            sums[v] = sums.get(v, Vector()) + poly.normal
+    return {v: n.normalized() for v, n in sums.items()}
+
+
+def test_preview():
+    print('[TEST] Game Shading Preview')
+    import bpy
+    addon = importlib.import_module(REPO.name)
+    addon.register()
+    preview_mod = sys.modules[f'{REPO.name}.formats.ase.preview']
+    builder = importlib.import_module(f'{REPO.name}.formats.ase.builder')
+    traversal = importlib.import_module(f'{REPO.name}.core.traversal')
+    scene = bpy.context.scene
+    settings = scene.postal2
+
+    def reset():
+        bpy.ops.postal2.game_shading_preview_clear() if preview_mod.preview_objects() else None
+        for obj in list(bpy.data.objects):
+            bpy.data.objects.remove(obj)
+        bpy.context.view_layer.update()
+
+    def select_only(*objects):
+        for obj in bpy.context.view_layer.objects:
+            obj.select_set(obj in objects)
+        bpy.context.view_layer.objects.active = objects[0]
+
+    def smooth_cube(name='Cube'):
+        bpy.ops.mesh.primitive_cube_add(size=2.0)
+        obj = bpy.context.active_object
+        obj.name = name
+        obj.data.shade_smooth()
+        return obj
+
+    def preview_matches(obj, flip=1.0):
+        """Preview corner normals against the independent game rule on its own triangles."""
+        p = preview_mod.preview_objects()[0]
+        expected = expected_game_normals(p.data)
+        worst = max((Vector(p.data.corner_normals[loop.index].vector) - flip * expected[loop.vertex_index]).length
+                    for loop in p.data.loops)
+        return worst < 1e-3, worst     # custom normals are stored compressed
+
+    # Flat cube: the game shades it faceted, exactly like Blender.
+    reset()
+    bpy.ops.mesh.primitive_cube_add(size=2.0)
+    cube = bpy.context.active_object
+    meshes_before = set(bpy.data.meshes.keys())
+    select_only(cube)
+    check('FINISHED' in bpy.ops.postal2.game_shading_preview(), 'preview operator runs')
+    previews = preview_mod.preview_objects()
+    p = previews[0] if previews else None
+    check(len(previews) == 1 and cube.hide_get() and p.data.has_custom_normals, 'one preview, original hidden')
+    check(p is not None and p[preview_mod.MAX_PROPERTY] < 1e-3, 'flat cube: no difference from Blender')
+    check(p is not None and preview_mod.DEVIATION_COLOR_ATTRIBUTE in p.data.color_attributes
+          and preview_mod.DEVIATION_VALUE_ATTRIBUTE in p.data.attributes, 'deviation attributes present')
+    check('FINISHED' in bpy.ops.postal2.game_shading_preview_clear(), 'clear operator runs')
+    check(not preview_mod.preview_objects() and not cube.hide_get() and cube.select_get()
+          and set(bpy.data.meshes.keys()) == meshes_before
+          and not any(c.get(preview_mod.PREVIEW_COLLECTION_PROPERTY) for c in bpy.data.collections),
+          'clear: original shown and selected, nothing left behind')
+
+    # Smooth cube: the game counts each triangle once, so the preview differs from Blender.
+    reset()
+    cube = smooth_cube()
+    select_only(cube)
+    bpy.ops.postal2.game_shading_preview()
+    ok, worst = preview_matches(cube)
+    p = preview_mod.preview_objects()[0]
+    check(ok and p[preview_mod.MAX_PROPERTY] > 1.0, f'smooth cube: game rule reproduced (worst {worst:.1e}), '
+          f'max difference {p[preview_mod.MAX_PROPERTY]:.1f} deg')
+
+    # Mirrored object, custom export axes and scale, and the invert-normals fix.
+    reset()
+    cube = smooth_cube()
+    cube.scale.x = -1.0
+    select_only(cube)
+    bpy.ops.postal2.game_shading_preview()
+    ok, worst = preview_matches(cube)
+    check(ok, f'negative scale: normals still outward (worst {worst:.1e})')
+    bpy.ops.postal2.game_shading_preview_clear()
+    settings.transform.scale, settings.transform.forward_axis = 3.0, 'Y'
+    select_only(cube)
+    bpy.ops.postal2.game_shading_preview()
+    ok, worst = preview_matches(cube)
+    check(ok, f'custom export axes and scale (worst {worst:.1e})')
+    settings.transform.scale, settings.transform.forward_axis = 1.0, 'X'
+    bpy.ops.postal2.game_shading_preview_clear()
+    settings.ase_export.should_invert_normals = True
+    select_only(cube)
+    bpy.ops.postal2.game_shading_preview()
+    ok, worst = preview_matches(cube, flip=-1.0)
+    check(ok, f'Invert Normals: the preview shows the flipped normals the game gets (worst {worst:.1e})')
+    settings.ase_export.should_invert_normals = False
+
+    # Collection instance: previewed in place, hidden through its instancer.
+    reset()
+    source = smooth_cube('Instanced')
+    inst_collection = bpy.data.collections.new('Instanced Collection')
+    for c in list(source.users_collection):
+        c.objects.unlink(source)
+    inst_collection.objects.link(source)
+    instancer = bpy.data.objects.new('Instancer', None)
+    instancer.instance_type = 'COLLECTION'
+    instancer.instance_collection = inst_collection
+    instancer.location = (10.0, 0.0, 0.0)
+    scene.collection.objects.link(instancer)
+    bpy.context.view_layer.update()
+    select_only(instancer)
+    bpy.ops.postal2.game_shading_preview()
+    previews = preview_mod.preview_objects()
+    check(len(previews) == 1 and close(previews[0].matrix_world.translation, (10.0, 0.0, 0.0))
+          and instancer.hide_get(), 'collection instance: previewed in place, instancer hidden')
+    bpy.ops.postal2.game_shading_preview_clear()
+    check(not instancer.hide_get(), 'collection instance: instancer shown again')
+    bpy.data.collections.remove(inst_collection)
+
+    # The exporter never exports a preview.
+    reset()
+    cube = smooth_cube()
+    select_only(cube)
+    bpy.ops.postal2.game_shading_preview()
+    other = smooth_cube('Other')
+    p = preview_mod.preview_objects()[0]
+    options = builder.ASEBuildOptions()
+    ase = builder.build_ase(bpy.context, options, traversal.dfs_objects_recursive([p, other]))
+    check(len(ase.geometry_objects[0].faces) == 12 and any('Skipped 1' in w for w in ase.warnings),
+          'builder skips preview objects with a warning')
+
+    # A real model: close to the separate measurement (mean about 4.6 degrees).
+    reset()
+    bpy.ops.mesh.primitive_monkey_add(size=60.0)
+    monkey = bpy.context.active_object
+    bpy.ops.object.shade_auto_smooth(angle=math.radians(45.0))
+    select_only(monkey)
+    bpy.ops.postal2.game_shading_preview()
+    p = preview_mod.preview_objects()[0]
+    mean = p[preview_mod.MEAN_PROPERTY]
+    check(3.5 < mean < 6.0 and len(p.data.polygons) == 968, f'Suzanne, Auto Smooth 45: mean difference {mean:.2f} deg')
+    reset()
+    addon.unregister()
+
+
 def main():
     test_basic()
     test_vertex_contact()
@@ -292,6 +474,8 @@ def main():
     test_stored()
     test_writer()
     test_blender_shading()
+    test_game_normals()
+    test_preview()
     if FAILURES:
         raise SystemExit(f'Smoothing test failed: {len(FAILURES)} check(s)')
     print('Smoothing test OK')

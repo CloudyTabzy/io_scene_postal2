@@ -10,7 +10,7 @@ from mathutils import Matrix, Vector
 
 from ...core.transform import get_coordinate_system_transform
 from ...core.traversal import DfsObject
-from .model import ASEScene, ASEGeometryObject, ASEFace, ASEFaceNormal, ASEVertexNormal, ASEUVLayer, RENDER_NODE_NAME, is_collision_name
+from .model import ASEScene, ASEGeometryObject, ASEFace, ASEFaceNormal, ASEVertexNormal, ASEUVLayer, ASESource, PREVIEW_SOURCE_PROPERTY, RENDER_NODE_NAME, is_collision_name
 from .smoothing import GROUP_COUNT, STORED_MASKS_ATTRIBUTE, SmoothingMesh, assign_smoothing
 
 # Largest concave dihedral angle accepted on MCDCX_ collision hulls.
@@ -89,6 +89,11 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
         ase.materials.append('')
 
     dfs_objects = list(dfs_objects)
+    previews = [x for x in dfs_objects if PREVIEW_SOURCE_PROPERTY in x.obj]
+    if previews:
+        dfs_objects = [x for x in dfs_objects if PREVIEW_SOURCE_PROPERTY not in x.obj]
+        ase.warnings.append(f'Skipped {len(previews)} Game Shading Preview object(s); clear the preview and '
+                            f'select the original objects to export them')
     dfs_objects_processed = 0
 
     context.window_manager.progress_begin(0, len(dfs_objects))
@@ -213,6 +218,8 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
                 should_invert_normals = not should_invert_normals
 
             loop_triangle_index_order = (2, 1, 0) if should_invert_normals else (0, 1, 2)
+            source_index = len(geometry_object.sources)
+            geometry_object.sources.append(ASESource(dfs_object, full_transform.copy(), loop_triangle_index_order))
 
             # Gather the list of unique material indices in the loop triangles.
             face_material_indices = {loop_triangle.material_index for loop_triangle in mesh_data.loop_triangles}
@@ -233,6 +240,7 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
             for triangle_index, loop_triangle in enumerate(mesh_data.loop_triangles):
                 face = ASEFace()
                 face.a, face.b, face.c = map(lambda j: geometry_object.vertex_offset + mesh_data.loops[loop_triangle.loops[j]].vertex_index, loop_triangle_index_order)
+                geometry_object.face_sources.append((source_index, triangle_index))
                 if not geometry_object.is_collision:
                     face.material_index = material_indices[loop_triangle.material_index]
                     face_triangles.append((smoothing_mesh_index, triangle_index))

@@ -2,6 +2,13 @@
 
 All notable changes to this extension. Versions follow [Semantic Versioning](https://semver.org/); the format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.4.0] - 2026-12-04
+
+### Added
+- **Game Shading Preview** (3D View sidebar > POSTAL 2, or `F3`): shows how the game will shade the selected meshes once exported. The mesh is built exactly as the exporter would build it (scene export settings, smoothing groups, all selected objects merged), the normals the game computes from it are rebuilt, and preview copies carrying them as custom normals temporarily replace the originals. Works with modifiers, collection instances, mirrored objects and imported meshes.
+- Difference from Blender per corner: a green-to-red color attribute (adjustable *Deviation Range*), an exact value attribute, and the mean and maximum per object in the panel and the operator report.
+- **Clear Preview** restores and reselects the originals. Preview objects are skipped by the exporter, with a warning.
+
 ## [0.3.1] - 2026-12-04
 
 ### Fixed

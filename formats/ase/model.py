@@ -39,6 +39,19 @@ def is_collision_name(name: str) -> bool:
     return name.startswith(COLLISION_PREFIX)
 
 
+# Custom property marking a Game Shading Preview object (value: name of the previewed object).
+# The builder skips such objects so a preview is never exported.
+PREVIEW_SOURCE_PROPERTY = 'postal2_preview_source'
+
+
+class ASESource:
+    """One Blender object that contributed faces to a geometry object."""
+    def __init__(self, dfs_object, transform, corner_order: tuple[int, int, int]):
+        self.dfs_object = dfs_object        # core.traversal.DfsObject
+        self.transform = transform          # object space -> ASE space (mathutils.Matrix)
+        self.corner_order = corner_order    # ASE face corner j = loop triangle corner corner_order[j]
+
+
 class ASEUVLayer:
     def __init__(self):
         self.texture_vertices: list[tuple[float, float, float]] = []
@@ -55,6 +68,8 @@ class ASEGeometryObject:
         self.vertex_colors: list[tuple[float, float, float]] = []
         self.vertex_offset: int = 0
         self.texture_vertex_offset: int = 0
+        self.sources: list[ASESource] = []
+        self.face_sources: list[tuple[int, int]] = []   # per face: (source index, loop triangle index)
 
     @property
     def is_collision(self):

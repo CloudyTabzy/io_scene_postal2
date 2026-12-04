@@ -6,7 +6,7 @@ Blender extension for getting assets in and out of **POSTAL 2** (Unreal Engine 2
 |---|---|
 | Blender | 5.2 LTS (the only version tested) |
 | Import | Static meshes straight from POSTAL 2 packages: `File > Import > POSTAL 2 Static Meshes (.usx)` or drag and drop. Smoothing groups, up to 8 UV channels, vertex colors, material slots and `MCDCX_` collision hulls |
-| Export | ASE static meshes for PostEd: `File > Export > POSTAL 2 Static Mesh (.ase)`, plus a per-collection exporter. Smoothing groups are built so the game shades the mesh like Blender does (see below), and meshes imported from packages keep their original smoothing exactly |
+| Export | ASE static meshes for PostEd: `File > Export > POSTAL 2 Static Mesh (.ase)`, plus a per-collection exporter, and a **Game Shading Preview** of how the game will shade them. Smoothing groups are built so the game shades the mesh like Blender does (see below), and meshes imported from packages keep their original smoothing exactly |
 | License | GPL-3.0-or-later (see `LICENSE`) |
 
 ## Smoothing on Export
@@ -32,6 +32,15 @@ The normals themselves can still differ a little. The game averages one normal p
 | Subdivided organic mesh (Suzanne + Subdivision) | identical except 0.6% of corners (crease tips) | 1.8° / 5.0° / 30° |
 | Low-poly organic mesh (Suzanne) | identical except 1.6% of corners (crease tips) | 4.6° / 12.9° / 40° |
 | Same, with a Triangulate modifier last | identical except 2.6% of corners (crease tips) | 2.3° / 6.1° / 14° |
+
+### Game Shading Preview
+
+To see the game's shading before exporting, select the meshes and use **Preview Game Shading**: 3D View sidebar (`N`) > **POSTAL 2** > *Game Shading Preview*, or search for it with `F3`. It works on the scene export settings, builds the mesh exactly as the exporter would, rebuilds the normals the game will compute from it, and puts them on preview copies that temporarily replace the originals.
+
+- **Difference from Blender:** the panel lists the mean and maximum per object. The preview also carries a color attribute: green means the same as Blender, red means *Deviation Range* (default 15°) or more. To see it, set Viewport Shading > Solid > Color to **Attribute** (the panel offers the setting). The exact value per corner is in the `postal2_shading_deviation` attribute (Spreadsheet).
+- **Refresh Preview** after editing; **Clear Preview** removes the copies and shows and selects the originals again. Preview objects are never exported.
+- **Imported meshes** show their real in-game shading, including smoothing at single-vertex contacts that Blender alone can't show.
+- It is a measure, not the game's renderer. Only the normals are reproduced: lighting, materials and the editor's vertex welding are not.
 
 Tips:
 - **Preview with a Triangulate modifier** as the last modifier. Blender then shades the triangles the game gets, which is the biggest help on low-poly models.
@@ -64,7 +73,8 @@ formats/               one subpackage per file format
   ue2/                 plain-data package readers (no Blender): package container, StaticMesh
   usx/                 .usx importer: importer (package data to Blender), properties, operators, menus
   ase/                 model -> builder (Blender to model) -> writer (model to text),
-                       plus properties, operators, ui, menus
+                       smoothing (group assignment), game_shading (the game's normals),
+                       preview (Game Shading Preview), plus properties, operators, ui, menus
 tests/                 background-Blender tests (excluded from builds)
 ```
 
@@ -82,7 +92,7 @@ blender -b --factory-startup --python-exit-code 1 --python tests/import_test.py 
 ```
 
 - `smoke_test.py`: register/unregister cycles, Reload Scripts, and all UI draw paths.
-- `smoothing_test.py`: smoothing-group assignment on hand-built cases (vertex contacts, objects within the tolerance, more than 32 regions at a point, creases, stored masks, ASE values), and against Blender's own shading on real meshes: nothing Blender shows sharp may be smoothed in game, and smoothing may only be lost where one mask per face cannot express it.
+- `smoothing_test.py`: smoothing-group assignment on hand-built cases (vertex contacts, objects within the tolerance, more than 32 regions at a point, creases, stored masks, ASE values), and against Blender's own shading on real meshes: nothing Blender shows sharp may be smoothed in game, and smoothing may only be lost where one mask per face cannot express it. Also the game-normal rebuild, and the Game Shading Preview: exact results on cubes (flat, smooth, mirrored, custom export axes, inverted normals), collection instances, clearing, and that previews are never exported.
 - `import_test.py`: imports a synthetic package written by `tests/usx_fixture.py` with every option, then round-trips it through the ASE exporter. With `--packages DIR` (or `POSTAL2_PACKAGES`), it also imports every `.usx` in a folder of your own game files and checks winding, collision hulls, round-trip positions, and that the smoothing masks of sampled meshes survive import and export bit for bit. Game files never belong in this repository.
 - `export_regression.py`: exports nine fixed scenes and compares them **byte-for-byte** with `tests/golden/`. After an *intentional* output change, regenerate with `... export_regression.py -- --update` and review the diff before committing.
 

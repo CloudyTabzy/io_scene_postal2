@@ -1,9 +1,12 @@
-"""ASE export operators: scene/selection export, collection export, and list helpers."""
+"""ASE export operators: scene/selection export, collection export, list helpers, and the Game Shading
+Preview."""
 
 from typing import Iterable, List, Optional, cast
 
+import math
+
 import bpy
-from bpy.props import EnumProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, StringProperty
 from bpy.types import Collection, Context, Event, Material, Object, Operator, SpaceProperties
 from bpy_extras.io_utils import ExportHelper
 from mathutils import Matrix, Vector
@@ -12,6 +15,7 @@ from ...core.materials import get_unique_materials
 from ...core.transform import resolve_transform_settings
 from ...core.traversal import dfs_collection_objects, dfs_objects_recursive
 from .builder import ASEBuildError, ASEBuildOptions, build_ase
+from .preview import PreviewError, build_preview, clear_preview, is_preview, preview_objects
 from .properties import AseExportMixin, MaterialMappingMixin, VertexColorMixin, get_vertex_color_attributes_from_objects
 from .ui import draw_advanced_panel, draw_materials_panel, draw_transform_panel, draw_vertex_colors_panel
 from .writer import ASEWriteError, write_ase
@@ -479,6 +483,73 @@ class POSTAL2_OT_ase_export_collection(Operator, ExportHelper, AseExportMixin):
         return {'FINISHED'}
 
 
+class POSTAL2_OT_game_shading_preview(Operator):
+    bl_idname = 'postal2.game_shading_preview'
+    bl_label = 'Preview Game Shading'
+    bl_description = ('Show how POSTAL 2 will shade the selected objects once exported: preview copies get the normals '
+                      'the game builds from the exported smoothing groups, using the scene export settings. Running it '
+                      'again refreshes the preview')
+    bl_options = {'REGISTER', 'UNDO'}
+
+    hide_originals: BoolProperty(name='Hide Originals', default=True,
+                                 description='Hide the previewed objects while the preview is shown')
+    deviation_colors: BoolProperty(name='Deviation Colors', default=True,
+                                   description='Add a color attribute showing how far each corner normal is from '
+                                               "Blender's own: green = the same, red = Deviation Range or more "
+                                               '(Viewport Shading > Color > Attribute)')
+    deviation_range: FloatProperty(name='Deviation Range', subtype='ANGLE', default=math.radians(15.0),
+                                   min=math.radians(1.0), max=math.radians(90.0),
+                                   description='Difference shown as full red')
+
+    @classmethod
+    def poll(cls, context):
+        selected = [x for x in (context.selected_objects or []) if not is_preview(x)]
+        if not selected and not preview_objects():
+            cls.poll_message_set('Select the meshes to preview')
+            return False
+        return True
+
+    def execute(self, context):
+        # Refresh: remove an earlier preview first; that also shows and reselects its originals.
+        clear_preview(context)
+        selected = [x for x in (context.selected_objects or []) if not is_preview(x)]
+        if not any(x.type == 'MESH' or (x.type == 'EMPTY' and x.instance_collection is not None) for x in selected):
+            self.report({'ERROR'}, 'Select at least one mesh or instanced collection to preview')
+            return {'CANCELLED'}
+        pg = cast(AseExportMixin, context.scene.postal2.ase_export)
+        options = ASEBuildOptions()
+        _options_build(options, pg, [x for x in selected if x.type == 'MESH'])
+        try:
+            result = build_preview(context, options, dfs_objects_recursive(selected), self.hide_originals,
+                                   self.deviation_colors, self.deviation_range)
+        except (ASEBuildError, PreviewError) as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
+        for warning in result.warnings:
+            self.report({'WARNING'}, warning)
+        self.report({'INFO'}, result.summary())
+        return {'FINISHED'}
+
+
+class POSTAL2_OT_game_shading_preview_clear(Operator):
+    bl_idname = 'postal2.game_shading_preview_clear'
+    bl_label = 'Clear Game Shading Preview'
+    bl_description = 'Remove the Game Shading Preview and show the original objects again'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        if not preview_objects():
+            cls.poll_message_set('No Game Shading Preview to clear')
+            return False
+        return True
+
+    def execute(self, context):
+        removed = clear_preview(context)
+        self.report({'INFO'}, f'Removed {removed} preview object(s)')
+        return {'FINISHED'}
+
+
 classes = (
     POSTAL2_OT_ase_export,
     POSTAL2_OT_ase_export_collection,
@@ -497,4 +568,7 @@ classes = (
 
     POSTAL2_OT_ase_scene_vertex_color_attributes_populate,
     POSTAL2_OT_ase_collection_vertex_color_attributes_populate,
+
+    POSTAL2_OT_game_shading_preview,
+    POSTAL2_OT_game_shading_preview_clear,
 )

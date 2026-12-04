@@ -5,9 +5,11 @@ the operators (which import it).
 """
 
 import bpy
-from bpy.types import UIList, UILayout
+from bpy.types import Panel, UIList, UILayout
 
 from ...core.transform import draw_transform_panel  # noqa: F401  (re-exported for operators)
+from .model import PREVIEW_SOURCE_PROPERTY
+from .preview import MAX_PROPERTY, MEAN_PROPERTY, preview_objects
 from .properties import MaterialMappingMixin, VertexColorMixin
 
 
@@ -95,6 +97,41 @@ def draw_advanced_panel(layout: UILayout, props):
             fixes_panel.prop(props, 'scct_versus_mcdcx_flip')
 
 
+class POSTAL2_PT_game_shading_preview(Panel):
+    """3D View sidebar > POSTAL 2: show how the game will shade the selection once exported."""
+    bl_idname = 'POSTAL2_PT_game_shading_preview'
+    bl_label = 'Game Shading Preview'
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = 'POSTAL 2'
+
+    def draw(self, context):
+        layout = self.layout
+        previews = preview_objects()
+        column = layout.column(align=True)
+        column.operator('postal2.game_shading_preview', icon='SHADING_SOLID',
+                        text='Refresh Preview' if previews else 'Preview Game Shading')
+        if not previews:
+            layout.label(text='Uses the scene export settings', icon='INFO')
+            return
+        column.operator('postal2.game_shading_preview_clear', text='Clear Preview', icon='X')
+
+        box = layout.box().column(align=True)
+        box.label(text='Difference from Blender:')
+        for obj in previews[:10]:
+            box.label(text=f'{obj.get(PREVIEW_SOURCE_PROPERTY, obj.name)}: mean {obj.get(MEAN_PROPERTY, 0.0):.1f}°, '
+                           f'max {obj.get(MAX_PROPERTY, 0.0):.1f}°')
+        if len(previews) > 10:
+            box.label(text=f'... and {len(previews) - 10} more')
+
+        shading = getattr(context.space_data, 'shading', None)
+        if shading is not None and shading.type == 'SOLID':
+            layout.prop(shading, 'color_type', text='Color')
+            if shading.color_type != 'VERTEX':
+                layout.label(text='Color > Attribute shows deviation colors')
+
+
 classes = (
     POSTAL2_UL_ase_material_mapping,
+    POSTAL2_PT_game_shading_preview,
 )
