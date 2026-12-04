@@ -28,7 +28,7 @@
 	}
 }
 *GEOMOBJECT {
-	*NODE_NAME "io_scene_ase"
+	*NODE_NAME "io_scene_postal2"
 	*MESH {
 		*MESH_NUMVERTEX 137
 		*MESH_VERTEX_LIST {

@@ -11,7 +11,7 @@ from mathutils import Matrix, Vector
 
 from ...core.transform import get_coordinate_system_transform
 from ...core.traversal import DfsObject
-from .model import ASEScene, ASEGeometryObject, ASEFace, ASEFaceNormal, ASEVertexNormal, ASEUVLayer, is_collision_name
+from .model import ASEScene, ASEGeometryObject, ASEFace, ASEFaceNormal, ASEVertexNormal, ASEUVLayer, RENDER_NODE_NAME, is_collision_name
 
 SMOOTHING_GROUP_MAX = 32
 
@@ -58,7 +58,7 @@ def build_ase(context: Context, options: ASEBuildOptions, dfs_objects: Iterable[
             self.name = name
             self.dfs_objects = []
 
-    main_geometry_object_info = GeometryObjectInfo('io_scene_ase')
+    main_geometry_object_info = GeometryObjectInfo(RENDER_NODE_NAME)
     geometry_object_infos: List[GeometryObjectInfo] = [
         main_geometry_object_info,
     ]

@@ -27,6 +27,10 @@ class ASEFaceNormal:
         self.vertex_normals: list[ASEVertexNormal] = [ASEVertexNormal()] * 3
 
 
+# NODE_NAME of the single GEOMOBJECT holding all render geometry (PostEd ignores it,
+# but it must not start with 'MCD').
+RENDER_NODE_NAME = 'io_scene_postal2'
+
 # PostEd only recognises MCDCX-prefixed collision nodes; other MCD* nodes are skipped.
 COLLISION_PREFIX = 'MCDCX_'
 
